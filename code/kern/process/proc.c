@@ -442,7 +442,7 @@ copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapframe *tf)
 /* ==================== 改代码结束 ==================== */
 
 
-//lab5 function2 2413157
+//lab5 function3 2413157：do_fork（复制用户进程；依赖 function2 的 alloc_proc）
 /* ==================== 开始改代码 ==================== */
 /*
  * do_fork - 创建子进程/内核线程
@@ -517,7 +517,10 @@ bad_fork_cleanup_proc:
     kfree(proc);
     goto fork_out;
 }
+/* ==================== 改代码结束 ==================== */
 
+//lab5 function4 2413157：do_exit（与 do_wait/do_yield/do_kill 共同闭合生命周期）
+/* ==================== 开始改代码 ==================== */
 /*
  * do_exit - 进程退出（sys_exit / 被杀死 / 异常终止都会走到这里）
  *  1. 若有用户地址空间：先切回内核页表，再把 mm 引用计数减一，
@@ -592,10 +595,12 @@ int do_exit(int error_code)
 }
 /* ==================== 改代码结束 ==================== */
 
-//lab5 function3 2413157
+//lab5 function2 2413157：load_icode / do_execve（创建加载第一个用户进程）
 /* ==================== 开始改代码 ==================== */
 /*
  * load_icode - 把内存中的 ELF 程序 binary 装载为当前进程的新地址空间
+ * 对应提示词硬约束：装好后 trapframe 必须具备
+ *   epc=入口、sp=USTACKTOP、status 清 SSTATUS_SPP（sret 回 U 态）。
  *  (1) 新建 mm；(2) 新建页目录（含内核映射）；
  *  (3) 遍历 ELF 程序头，对每个 PT_LOAD 段：
  *      - 依据 p_flags 生成 vma 标志与 RISC-V PTE 权限（U|V + R/W/X），mm_map 建 vma；
@@ -603,8 +608,7 @@ int do_exit(int error_code)
  *      - 余下 p_memsz - p_filesz 部分为 BSS，清零（先补齐最后一页，再整页分配清零）；
  *  (4) 建立用户栈 vma，并预先分配栈顶 4 页（本实验没有缺页处理）；
  *  (5) 设置 current->mm / pgdir，并用 lsatp 切换到新页表；
- *  (6) 改写 trapframe：sp=USTACKTOP，epc=程序入口，status 清 SPP（sret 回 U 态）、
- *      置 SPIE（回到用户态后开中断）。
+ *  (6) 改写 trapframe：sp=USTACKTOP，epc=程序入口，status 清 SPP、置 SPIE。
  */
 static int
 load_icode(unsigned char *binary, size_t size)
@@ -826,17 +830,12 @@ execve_exit:
 /* ==================== 改代码结束 ==================== */
 
 
-//lab5 function4 2413157
+//lab5 function2 2413157：do_wait / kernel_execve（与 init_main 收束、首次进用户态衔接）
 /* ==================== 开始改代码 ==================== */
-/* do_yield - 主动让出 CPU：只置 need_resched，真正调度发生在 trap 返回用户态前 */
-int do_yield(void)
-{
-    current->need_resched = 1;
-    return 0;
-}
-
 /*
  * do_wait - 等待 pid 指定的子进程（pid==0 表示任意子进程）变为僵尸，并回收它
+ * 成功回收返回 0（本实验约定，配合 init_main 的 while(do_wait==0)）；
+ * 无匹配子进程返回 -E_BAD_PROC。
  *  - code_store 非空时须是当前进程可写的用户地址，否则返回 -E_INVAL；
  *  - 找到僵尸子进程：写回退出码，关中断摘除 hash/链表/家族关系，
  *    再释放其内核栈与 PCB（子进程最后的资源在这里被回收）；
@@ -919,6 +918,44 @@ found:
 }
 
 /*
+ * kernel_execve - 内核线程（user_main）执行一个用户程序
+ * 提示词关键约束：不能只调用 do_execve——那样只完成映像准备，仍停在 S 态。
+ * 本实现用 ebreak 人造异常，走通用 trap 返回路径，最终 sret 进入 U 态：
+ *   a7=10 约定「这是内核发起的 SYS_exec」；a0=SYS_exec，a1~a4=name/len/binary/size。
+ * exception_handler 识别后调用 syscall()→sys_exec→do_execve→load_icode；
+ * 成功时经 kernel_execve_ret 进入用户程序，不再返回这里；失败才返回错误码。
+ */
+static int
+kernel_execve(const char *name, unsigned char *binary, size_t size)
+{
+    int64_t ret = 0, len = strlen(name);
+    asm volatile(
+        "li a0, %1\n"
+        "ld a1, %2\n"
+        "ld a2, %3\n"
+        "ld a3, %4\n"
+        "ld a4, %5\n"
+        "li a7, 10\n"
+        "ebreak\n"
+        "sd a0, %0\n"
+        : "=m"(ret)
+        : "i"(SYS_exec), "m"(name), "m"(len), "m"(binary), "m"(size)
+        : "a0", "a1", "a2", "a3", "a4", "a7", "memory");
+    cprintf("ret = %d\n", ret);
+    return ret;
+}
+/* ==================== 改代码结束 ==================== */
+
+//lab5 function4 2413157：do_yield / do_kill（do_exit 见同文件更前的退出路径）
+/* ==================== 开始改代码 ==================== */
+/* do_yield - 主动让出 CPU：只置 need_resched，真正调度发生在 trap 返回用户态前 */
+int do_yield(void)
+{
+    current->need_resched = 1;
+    return 0;
+}
+
+/*
  * do_kill - 给 pid 进程打上 PF_EXITING 标记
  * 目标进程会在下次从内核返回用户态（trap 末尾）或从 do_wait 醒来时自行 do_exit；
  * 若它正处于可被打断的等待中，立即唤醒它。
@@ -941,34 +978,6 @@ int do_kill(int pid)
         return -E_KILLED;
     }
     return -E_INVAL;
-}
-
-/*
- * kernel_execve - 内核线程（user_main）执行一个用户程序
- * 内核态无法用 ecall 陷入自己，因此用 ebreak 触发断点异常，并以 a7 = 10 作为
- * 「这是一次 SYS_exec」的约定；a0 = SYS_exec，a1~a4 = name/len/binary/size，
- * 与用户态 ecall 的寄存器约定一致。exception_handler 识别后调用 syscall()，
- * 成功时经 kernel_execve_ret 直接进入用户程序，不再返回这里；失败才会返回错误码。
- * 指针/长度均为 64 位，因此使用 ld/sd，并声明被改写的寄存器。
- */
-static int
-kernel_execve(const char *name, unsigned char *binary, size_t size)
-{
-    int64_t ret = 0, len = strlen(name);
-    asm volatile(
-        "li a0, %1\n"
-        "ld a1, %2\n"
-        "ld a2, %3\n"
-        "ld a3, %4\n"
-        "ld a4, %5\n"
-        "li a7, 10\n"
-        "ebreak\n"
-        "sd a0, %0\n"
-        : "=m"(ret)
-        : "i"(SYS_exec), "m"(name), "m"(len), "m"(binary), "m"(size)
-        : "a0", "a1", "a2", "a3", "a4", "a7", "memory");
-    cprintf("ret = %d\n", ret);
-    return ret;
 }
 /* ==================== 改代码结束 ==================== */
 

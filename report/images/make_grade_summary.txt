@@ -1,13 +1,13 @@
 make grade  (lab5)
 ========================
-badsegment / softint / faultread / faultreadkernel : OK
-hello / testbss / pgdir / yield / badarg           : OK
-exit / spin / forktest                            : OK
-divzero                                           : WRONG (本机 GCC16 优化掉除零)
-------------------------------------------------
-Injected unit checks:
-  [Test Process Create] PASS
-  [Test Syscall] PASS
-  [Test Process Control] PASS
-------------------------------------------------
+[Test Process Create] PASS   # 模块二
+[Test Syscall] PASS          # 模块一
+[Test Process Control] PASS
+--------------------------------
+badsegment..forktest : OK
+divzero              : WRONG (GCC16)
+--------------------------------
 Total Score: 123/130
+
+make qemu: kernel_execve(exit) -> exit pass
+           init check memory pass.

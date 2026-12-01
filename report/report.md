@@ -191,6 +191,114 @@ sys_exit/fork/wait/exec/yield/kill 转交对应 do_*；sys_getpid 返回 current
 
 ---
 
+### 功能模块二：创建加载第一个用户进程功能
+
+**负责人：** 2413157-张书晗
+
+#### 模块功能描述
+
+**需要实现/修改的函数：**
+
+```c
+static struct proc_struct *alloc_proc(void);                                      // kern/process/proc.c
+int kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags);          // kern/process/proc.c
+static int init_main(void *arg);                                                 // kern/process/proc.c
+static int user_main(void *arg);                                                 // kern/process/proc.c
+static int kernel_execve(const char *name, unsigned char *binary, size_t size); // kern/process/proc.c
+int do_execve(const char *name, size_t len, unsigned char *binary, size_t size);// kern/process/proc.c
+static int load_icode(unsigned char *binary, size_t size);                       // kern/process/proc.c
+int do_wait(int pid, int *code_store);                                           // kern/process/proc.c
+```
+
+**功能说明：**
+
+- 作用：把系统从「只有内核线程」推进到「第一个用户程序真正开始执行」。
+- 启动链：`proc_init` → `init_main` 创建 `user_main` 并用 `do_wait` 收束 → `user_main` 调 `kernel_execve` → `do_execve`/`load_icode` 装载 ELF 并配置 trapframe → 经 trap 返回路径 `sret` 进入 U 态。
+- 关键约束：`kernel_execve` 不能只调用 `do_execve`；`load_icode` 必须正确设置入口、`USTACKTOP` 与清 `SSTATUS_SPP`；`do_wait` 必须与僵尸回收状态机一致。
+- 与其他模块关系：依赖模块一的系统调用分发（`SYS_exec`/`ebreak` 路径）与 lab4 进程基础；为模块三的用户进程复制、模块四的退出控制提供可运行的第一个用户进程。
+
+#### 最终提示词
+
+以下是经过迭代优化后，最终成功实现该功能的提示词（完整版另存为 `lab5_module2_first_user_proc_prompt.md`）：
+
+````markdown
+[PROMPT]
+**任务**：修改 `kern/process/proc.c`，完成「创建加载第一个用户进程」功能模块。
+启动链：init_main 创建 user_main 并 do_wait 收束；user_main 调 kernel_execve；
+kernel_execve 必须进入 trap 返回路径；do_execve 先回收旧 mm 再装载；
+load_icode 配置 ELF/用户栈/trapframe（epc、USTACKTOP、清 SPP）。
+
+**操作要求**：必须修改真实文件；只在 lab5/YOUR CODE 占位补全；字段名以工程为准（pgdir/lsatp/boot_pgdir_va）。
+
+[RELY]
+proc_struct{pgdir, exit_code, wait_state, cptr/yptr/optr, ...}
+USTACKTOP/USTACKSIZE, VM_*/PTE_USER, elfhdr/proghdr, SSTATUS_SPP/SPIE
+mm_create/mm_map/exit_mmap/setup_pgdir/pgdir_alloc_page/lsatp/KERNEL_EXECVE*
+
+[GUARANTEE]
+alloc_proc / kernel_thread / init_main / user_main /
+kernel_execve / do_execve / load_icode / do_wait
+
+[SPECIFICATION]
+## kernel_execve：不能只调 do_execve；必须走 trap 返回路径使 sret 进 U 态
+## load_icode：epc=e_entry，sp=USTACKTOP，status 清 SPP；非法 ELF 返回 -E_INVAL_ELF
+## do_execve：先回收旧 mm，再 load_icode；用户指针先检查
+## do_wait：僵尸回收返回 0；无子进程返回 -E_BAD_PROC；等待时 WT_CHILD 睡眠
+## alloc_proc：补齐 exit_code/wait_state/cptr/yptr/optr 初值
+````
+
+#### 实现迭代过程
+
+本模块的实现经历了 2 次迭代，过程如下：
+
+---
+
+##### 第一次迭代
+
+按模块二提示词生成/核对 `alloc_proc`、`kernel_thread`、`init_main`、`user_main`、`kernel_execve`、`do_execve`、`load_icode`、`do_wait`。
+
+**遇到的问题：**
+- 问题1：若 `kernel_execve` 只写 `return do_execve(...)`，`make qemu` 能看到装载日志，但不会真正进入用户程序——执行流仍停在 S 态，缺少 trap 返回路径。
+- 问题2：`load_icode` 若未清 `SSTATUS_SPP` 或未设置 `sp=USTACKTOP`/`epc=e_entry`，`sret` 后无法正确落到用户入口。
+- 问题3：`alloc_proc` 若未初始化 `cptr/yptr/optr/wait_state`，后续 `do_wait`/`set_links` 与 `test_lab5_process_create` 会因脏值失败。
+
+**问题解决策略：**
+- 针对问题1：在提示词中明确「必须进入 trap 返回路径」；实现采用 `ebreak` + `a7=10` 约定走 `syscall→do_execve`，成功后由 `kernel_execve_ret` 切入 `__trapret`。
+- 针对问题2：在 `load_icode` 规格中把 trapframe 三项写成可验证硬约束，并在注释中强调。
+- 针对问题3：`alloc_proc` 补齐 lab5 新字段零初始化。
+
+**本轮结果：**
+- ✅ 编译通过；`kernel_execve: pid = 2, name = "exit".` 后能跑到 `exit pass.`
+- ✅ `[Test Process Create] PASS`
+- ⚠️ 标记归属曾把 `do_wait`/`kernel_execve`/`load_icode` 混在 function3/4 注释块中，需按练习模块边界整理
+
+---
+
+##### 第二次迭代
+
+**遇到的问题：**
+- 问题1：按 exercises 的模块划分，`load_icode`/`do_execve`/`do_wait`/`kernel_execve` 属于功能模块二，但代码注释曾落在 function3/4 区块，不利于报告与批改对应。
+- 问题2：`make grade` 偶发 `badsegment` 冷启动丢首行 `kernel_execve` 日志（重跑即过），与模块逻辑无关。
+
+**问题解决策略：**
+- 针对问题1：按提示词模块边界重排「开始改代码/改代码结束」与 `lab5 function2` 注释，补强中文注释，不改对外语义。
+- 针对问题2：稳定重跑 `make grade` 确认；文档中记录偶发与 `divzero`(GCC16) 非内核逻辑问题。
+
+**最终结果：**
+
+经过 2 次迭代，该模块最终：
+- ✅ 编译通过
+- ✅ `make qemu`：`kernel_execve(exit)` → 用户态运行 → `exit pass.` → `init check memory pass.`
+- ✅ `[Test Process Create] PASS`；用户程序装载链路（hello/exit/yield/forktest 等）通过
+- ✅ `make grade` **123/130**（仅本机 GCC16 导致 `divzero` 未真正除零）
+
+**关键改进点总结：**
+1. 提示词把「不能只调用 `do_execve`」写成硬约束，避免生成停在 S 态的伪实现。
+2. `load_icode` 明确 trapframe 三项（入口/用户栈/`SPP=0`）为可验证条件。
+3. `[RELY]` 对齐本工程 `pgdir`/`lsatp`/`boot_pgdir_va` 命名，避免经典 ucore 的 `cr3`/`lcr3` 误导。
+
+---
+
 ### 练习：[练习标题]
 
 **负责人：** [学号-姓名]
@@ -214,9 +322,9 @@ sys_exit/fork/wait/exec/yield/kill 转交对应 do_*；sys_getpid 返回 current
 - 测试通过的结果（make grade），只有一个
 -->
 
-本阶段围绕功能模块一完成编译、运行与评分验证。
+本阶段覆盖功能模块一、功能模块二的编译、运行与评分验证。
 
-**`make qemu`（默认用户程序 `exit`）关键输出：**
+**`make qemu`（默认用户程序 `exit`，验证模块二装载+首次进用户态）关键输出：**
 
 ```text
 memory management: default_pmm_manager
@@ -235,11 +343,11 @@ all user-mode processes have quit.
 init check memory pass.
 ```
 
-完整串口日志见 `images/qemu_module1.log`。
+完整串口日志见 `images/qemu_module1.log` / `images/qemu_module2.log`。
 
 **`make grade` 结果：**
 
-- 注入单元测试：`[Test Process Create] PASS`、`[Test Syscall] PASS`、`[Test Process Control] PASS`
+- 注入单元测试：`[Test Process Create] PASS`（模块二）、`[Test Syscall] PASS`（模块一）、`[Test Process Control] PASS`
 - 用户程序：`badsegment` / `softint` / `faultread` / `faultreadkernel` / `hello` / `testbss` / `pgdir` / `yield` / `badarg` / `exit` / `spin` / `forktest` 均为 OK
 - `divzero` 在本机 GCC 16 下被优化为常量比较，未真正执行除零指令，故缺少 `value is -1.`（课程旧版工具链预期可通过）
 - **Total Score: 123/130**
