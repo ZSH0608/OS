@@ -161,9 +161,9 @@ sys_exit/fork/wait/exec/yield/kill 转交对应 do_*；sys_getpid 返回 current
 - 针对问题2：对照 `kern/trap/trap.h` 把字段名改为 `tval`，并强调以工程真实定义为准。
 
 **本轮结果：**
-- ✅ `exception_handler` 对 `CAUSE_USER_ECALL` 执行 `epc += 4` 后调用 `syscall`
-- ✅ `SYS_getpid` 返回 `current->pid`
-- ❌ 非法编号路径与 `test_lab5_syscall` 断言尚未对齐（第一次按 panic 语义生成）
+- `exception_handler` 对 `CAUSE_USER_ECALL` 执行 `epc += 4` 后调用 `syscall`
+- `SYS_getpid` 返回 `current->pid`
+- 非法编号路径与 `test_lab5_syscall` 断言尚未对齐（第一次按 panic 语义生成）
 
 ---
 
@@ -179,10 +179,9 @@ sys_exit/fork/wait/exec/yield/kill 转交对应 do_*；sys_getpid 返回 current
 **最终结果：**
 
 经过 2 次迭代，该模块最终：
-- ✅ 编译通过
-- ✅ `[Test Syscall] PASS`（`epc` 从 `0x1000` 变为 `0x1004`，`getpid` 正确，非法编号返回 `-E_INVAL`）
-- ✅ `make qemu` 能跑通默认 `exit` 用户程序（fork/wait/exit/putc 链路）
-- ✅ `make grade` 总分 123/130（除本机 GCC16 优化导致 `divzero` 未真正除零外，其余用户程序检查通过）
+- `[Test Syscall] PASS`（`epc` 从 `0x1000` 变为 `0x1004`，`getpid` 正确，非法编号返回 `-E_INVAL`）
+- `make qemu` 能跑通默认 `exit` 用户程序（fork/wait/exit/putc 链路）
+- `make grade` 总分 123/130（除本机 GCC16 优化导致 `divzero` 未真正除零外，其余用户程序检查通过）
 
 **关键改进点总结：**
 1. 在 `[SPECIFICATION]` 中把非法系统调用从“可 panic”收紧为“必须返回 `-E_INVAL`”，与 `test_lab5_syscall` 对齐。
@@ -268,9 +267,9 @@ kernel_execve / do_execve / load_icode / do_wait
 - 针对问题3：`alloc_proc` 补齐 lab5 新字段零初始化。
 
 **本轮结果：**
-- ✅ 编译通过；`kernel_execve: pid = 2, name = "exit".` 后能跑到 `exit pass.`
-- ✅ `[Test Process Create] PASS`
-- ⚠️ 标记归属曾把 `do_wait`/`kernel_execve`/`load_icode` 混在 function3/4 注释块中，需按练习模块边界整理
+- 编译通过；`kernel_execve: pid = 2, name = "exit".` 后能跑到 `exit pass.`
+- `[Test Process Create] PASS`
+- 标记归属曾把 `do_wait`/`kernel_execve`/`load_icode` 混在 function3/4 注释块中，需按练习模块边界整理
 
 ---
 
@@ -287,10 +286,9 @@ kernel_execve / do_execve / load_icode / do_wait
 **最终结果：**
 
 经过 2 次迭代，该模块最终：
-- ✅ 编译通过
-- ✅ `make qemu`：`kernel_execve(exit)` → 用户态运行 → `exit pass.` → `init check memory pass.`
-- ✅ `[Test Process Create] PASS`；用户程序装载链路（hello/exit/yield/forktest 等）通过
-- ✅ `make grade` **123/130**（仅本机 GCC16 导致 `divzero` 未真正除零）
+- `make qemu`：`kernel_execve(exit)` → 用户态运行 → `exit pass.` → `init check memory pass.`
+- `[Test Process Create] PASS`；用户程序装载链路（hello/exit/yield/forktest 等）通过
+- `make grade` **123/130**（仅本机 GCC16 导致 `divzero` 未真正除零）
 
 **关键改进点总结：**
 1. 提示词把「不能只调用 `do_execve`」写成硬约束，避免生成停在 S 态的伪实现。
