@@ -354,7 +354,7 @@ put_pgdir(struct mm_struct *mm)
     free_page(kva2page(mm->pgdir));
 }
 
-//lab5 function3 2413157 update copy_mm
+//lab5 function3 2412888 update copy_mm
 /* ==================== 开始改代码 ==================== */
 /*
  * copy_mm - 根据 clone_flags 让子进程 proc「共享」或「复制」current 的地址空间
@@ -442,7 +442,7 @@ copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapframe *tf)
 /* ==================== 改代码结束 ==================== */
 
 
-//lab5 function3 2413157：do_fork（复制用户进程；依赖 function2 的 alloc_proc）
+//lab5 function3 2412888：do_fork（复制用户进程；依赖 function2 的 alloc_proc）
 /* ==================== 开始改代码 ==================== */
 /*
  * do_fork - 创建子进程/内核线程
@@ -519,7 +519,7 @@ bad_fork_cleanup_proc:
 }
 /* ==================== 改代码结束 ==================== */
 
-//lab5 function4 2413157：do_exit（与 do_wait/do_yield/do_kill 共同闭合生命周期）
+//lab5 function4 2412888：do_exit（与 do_wait/do_yield/do_kill 共同闭合生命周期）
 /* ==================== 开始改代码 ==================== */
 /*
  * do_exit - 进程退出（sys_exit / 被杀死 / 异常终止都会走到这里）
@@ -946,7 +946,7 @@ kernel_execve(const char *name, unsigned char *binary, size_t size)
 }
 /* ==================== 改代码结束 ==================== */
 
-//lab5 function4 2413157：do_yield / do_kill（do_exit 见同文件更前的退出路径）
+//lab5 function4 2412888：do_yield / do_kill（do_exit 见同文件更前的退出路径）
 /* ==================== 开始改代码 ==================== */
 /* do_yield - 主动让出 CPU：只置 need_resched，真正调度发生在 trap 返回用户态前 */
 int do_yield(void)

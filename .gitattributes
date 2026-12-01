@@ -1,0 +1,2 @@
+# 保证在 Windows 上检出后，shell 脚本仍为 LF，能被 WSL/Linux 的 sh 直接执行
+*.sh text eol=lf

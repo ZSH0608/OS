@@ -297,6 +297,256 @@ kernel_execve / do_execve / load_icode / do_wait
 
 ---
 
+### 功能模块三：复制用户进程功能
+
+**负责人：** 2412888-刚栋冰
+
+#### 模块功能描述
+
+**需要实现/修改的函数：**
+
+```c
+int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf);              // kern/process/proc.c
+static int copy_mm(uint32_t clone_flags, struct proc_struct *proc);                   // kern/process/proc.c
+int dup_mmap(struct mm_struct *to, struct mm_struct *from);                           // kern/mm/vmm.c
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share);   // kern/mm/pmm.c
+```
+
+**功能说明：**
+
+- 作用：把父进程的执行环境完整复制为一个新的子进程，使子进程拥有独立的进程控制块、内核栈、trapframe 和用户地址空间映像，形成 `do_fork → copy_mm → dup_mmap → copy_range` 的复制链。
+- `do_fork`：分配 PCB 与内核栈，设置 `parent = current`，按 `clone_flags` 共享或复制地址空间；`copy_thread` 布置首次调度即可运行的 trapframe/context；在关中断临界区内分配 pid、挂入 hash 表并用 `set_links` 接入 `proc_list` 与父子/兄弟链，最后 `wakeup_proc` 置为 `PROC_RUNNABLE` 后返回子进程 pid。
+- `copy_mm`：内核线程（`current->mm == NULL`）直接返回；`CLONE_VM` 只增加 `mm_count` 并共享 mm；普通 fork 走 `mm_create → setup_pgdir → lock_mm(oldmm) → dup_mmap → unlock_mm(oldmm)`，成功后 `proc->pgdir = PADDR(mm->pgdir)`。
+- `dup_mmap`：按 vma 粒度用 `vma_create` + `insert_vma_struct` 复制父进程全部合法区间，再对每个区间调用 `copy_range` 复制页内容。
+- `copy_range`：按页粒度遍历，父进程未映射的页在子进程中保持未映射；有效页分配新物理页、整页 `memcpy`、按 `*ptep & PTE_USER` 建立新映射；无二级页表时跳到下一个 `PTSIZE` 边界；`page_insert` 失败时回滚新页。
+- 与其他模块关系：依赖模块二创建的 `initproc/user_main` 执行环境与 lab2/lab4 的页表、mm/vma 基础；为模块四的退出、等待、杀死控制提供可复制、可调度的进程对象。
+
+#### 最终提示词
+
+以下是经过迭代优化后，最终成功实现该功能的提示词（完整版另存为 `lab5_module3_copy_user_process_prompt.md`）：
+
+````markdown
+[PROMPT]
+**任务**：修改 kern/process/proc.c、kern/mm/vmm.c 与 kern/mm/pmm.c，
+完成「复制用户进程」功能模块：do_fork → copy_mm → dup_mmap → copy_range。
+
+**操作要求**：必须修改真实文件；只在 lab5/YOUR CODE 占位补全；
+不得改动 proc/mm/vma/trapframe 字段布局；进程树、hash、状态位、
+页表、vma 链表的修改必须在临界区内完成；不得用“返回 0 假装成功”。
+
+[RELY]
+proc_struct{state,pid,kstack,parent,mm,context,tf,pgdir,flags,
+            list_link,hash_link,exit_code,wait_state,cptr/yptr/optr}
+mm_struct{mmap_list,mmap_cache,pgdir,map_count,mm_count,mm_lock}
+vma_struct{vm_mm,vm_start,vm_end,vm_flags,list_link}
+CLONE_VM / PF_EXITING / WT_CHILD；PGSIZE/PTSIZE/PTE_V/PTE_USER
+本工程：proc->pgdir 为页目录物理地址，mm->pgdir 为虚拟地址，
+proc_run 用 lsatp 切换，boot 页表为 boot_pgdir_va/boot_pgdir_pa。
+
+[GUARANTEE]
+int do_fork(...);
+static int copy_mm(...);
+int dup_mmap(...);
+int copy_range(...);
+
+[SPECIFICATION]
+## do_fork
+Pre: 进程数未达 MAX_PROCESS，current->wait_state == 0，tf 非空。
+Post: 成功返回子 pid；子进程 parent/pid/kstack/mm 就绪，tf/context 可运行，
+已入 hash 表与 proc_list，state = PROC_RUNNABLE。
+Case1 普通 fork：独立 mm 与页目录，vma 与页内容全量复制。
+Case2 内核线程：current->mm == NULL，不建立用户地址空间。
+Case3 CLONE_VM：共享 mm，引用计数 +1，不复制页。
+Case4 进程数达上限：返回 -E_NO_FREE_PROC，不分配资源。
+Case5 任一步失败：按 页映射→页目录→mm→内核栈→PCB 逆序回收。
+pid 分配、hash 挂入、进程树建立必须在同一关中断临界区内完成。
+
+## copy_mm
+Pre: proc 尚未设置 mm/pgdir。Post: 共享或复制完成，proc->pgdir = PADDR(mm->pgdir)。
+失败返回负错误码并回收 mm/页目录/已复制页；dup_mmap 必须在 oldmm 的 mm_lock 内调用。
+
+## dup_mmap
+用 vma_create + insert_vma_struct 建立一一对应、有序不重叠的 vma 集合；
+share = false；失败返回 -E_NO_MEM，由 copy_mm 统一回收。
+
+## copy_range
+对父进程每个有效 PTE：分配新页、整页复制、按相同用户权限映射到子进程；
+未映射页保持未映射；无二级页表时跳到下一个 PTSIZE 边界；
+page_insert 失败必须 free_page；保留 share 参数。
+````
+
+#### 实现迭代过程
+
+本模块的实现经历了 2 次迭代，过程如下：
+
+---
+
+##### 第一次迭代
+
+按提示词生成/核对 `do_fork`、`copy_mm`、`dup_mmap`、`copy_range`，主要问题集中在「地址空间怎么复制」和「失败怎么回滚」两个维度。
+
+**遇到的问题：**
+- 问题1：页目录字段的虚实地址容易混用。`mm->pgdir` 是 `setup_pgdir` 中 `page2kva` 得到的虚拟地址，而 `proc_run` 的 `lsatp` 需要物理地址；若直接把 `mm->pgdir` 赋给 `proc->pgdir`，切换页表后地址翻译错乱。
+- 问题2：失败路径若不按分配逆序回收，会出现「页目录已释放但页表仍被遍历」或 mm 引用计数失衡。尤其 `dup_mmap` 中途失败时，必须由 `copy_mm` 统一执行 `exit_mmap → put_pgdir → mm_destroy`。
+- 问题3：`dup_mmap` 若直接共享父进程的 `vma_struct` 或按正序插入，会破坏子进程 vma 链表的有序性；`copy_range` 若不处理父进程页表缺失，会在空页表上逐页空转。
+
+**问题解决策略：**
+- 针对问题1：明确 `copy_mm` 成功路径写 `proc->pgdir = PADDR(mm->pgdir)`，共享路径同样取 `PADDR`；trap 返回后用 `lsatp(next->pgdir)` 切换。
+- 针对问题2：`do_fork` 的失败栈按 `copy_mm` 自身清理 mm、`do_fork` 回收 kstack/PCB 划分；`copy_mm` 内按 `exit_mmap → put_pgdir → mm_destroy` 逆序回滚。
+- 针对问题3：`dup_mmap` 从父进程 vma 链表尾向前遍历，每项都用 `vma_create` 新建节点后 `insert_vma_struct`；`copy_range` 在 `get_pte(from, start, 0)` 为空时跳到下一个 `PTSIZE` 边界，并对 `page_insert` 失败 `free_page`。
+
+**本轮结果：**
+- `do_fork` 七步链路完整，子进程由 `copy_thread` 设置 `a0 = 0`、`context.ra = forkret`；
+- pid 分配 + `hash_proc` + `set_links` 已在同一关中断临界区完成；
+- `copy_range` 逐页复制并继承 `PTE_USER` 权限。
+
+---
+
+##### 第二次迭代
+
+**遇到的问题：**
+- 问题1：需要用真实用户程序验证「复制出来的子进程能独立运行、独立退出」，单靠内核线程链路不足以覆盖普通用户进程 fork。
+- 问题2：需要确认失败路径不会留下半初始化进程——即 `copy_mm` 失败后 `proc->mm` 仍为空、没有已挂入 hash/proc_list 的对象。
+
+**问题解决策略：**
+- 针对问题1：用 `forktest`（连续 32 次 fork + 全部 wait）、`exit`（fork 后父等子、子退出码校验）、`spin`（fork 后 kill/wait）与 `badarg`（fork + 非法地址）覆盖普通用户进程复制路径；`test_lab5_process_create` 确认 `initproc` 由 `do_fork` 正确接入进程树。
+- 针对问题2：`copy_mm` 只在所有复制步骤成功后设置 `proc->mm/pgdir` 并增加引用计数；失败时 `alloc_proc` 默认的 `pgdir = boot_pgdir_pa` 保持不变，`do_fork` 不会走到 pid/hash/set_links 阶段。
+
+**最终结果：**
+
+经过 2 次迭代，该模块最终：
+- `[Test Process Create] PASS`：`idleproc`/`initproc` 的 pid、状态、父子关系与 `context` 均由 fork 链路正确建立
+- `forktest` OK：32 个子进程全部创建、独立运行并退出，`wait` 收齐且无 “fork claimed to work”/“wait stopped early”
+- `exit` / `spin` / `badarg` OK：fork 后父子独立调度、子进程退出码正确回传、`waitpid` 正常
+- `make grade` **123/130**（仅本机 GCC16 导致 `divzero` 未真正除零）
+
+**关键改进点总结：**
+1. `[RELY]` 中明确 `proc->pgdir` 为物理地址、`mm->pgdir` 为虚拟地址、切换用 `lsatp`，避免照搬经典 ucore 的 `cr3`。
+2. 失败路径按「页映射 → 页目录 → mm → 内核栈 → PCB」逆序回收，并由 `copy_mm` 与 `do_fork` 分工承担。
+3. `dup_mmap` 新建 vma 而非共享节点，`copy_range` 继承源页权限、跳过缺失页表、失败回滚新页，保证父子地址空间真正隔离。
+
+---
+
+### 功能模块四：其余系统调用功能
+
+**负责人：** 2412888-刚栋冰
+
+#### 模块功能描述
+
+**需要实现/修改的函数：**
+
+```c
+int do_exit(int error_code);   // kern/process/proc.c
+int do_yield(void);            // kern/process/proc.c
+int do_kill(int pid);          // kern/process/proc.c
+```
+
+**功能说明：**
+
+- 作用：把用户态最常见的三类进程控制动作落到内核中——进程退出、主动让出 CPU 和终止指定进程，形成 `sys_exit → do_exit`、`sys_yield → do_yield`、`sys_kill → do_kill` 三条入口，并与 `do_wait`、调度器、`PF_EXITING` 状态机共同闭合进程生命周期。
+- `do_exit`：先切回内核页表并释放当前进程不再需要的用户地址空间（`mm_count` 降到 0 才真正 `exit_mmap → put_pgdir → mm_destroy`），置 `PROC_ZOMBIE` 并记录 `exit_code`；唤醒以 `WT_CHILD` 等待的父进程；把所有子进程过继给 `initproc`（维护 `cptr/yptr/optr` 与 `parent`，僵尸子进程唤醒 `initproc`）；最后 `schedule()` 让出 CPU 且永不返回。内核栈与 PCB 留给父进程在 `do_wait` 中回收。
+- `do_yield`：只把 `current->need_resched` 置 1 并返回 0，不改变进程状态、不直接调用 `schedule()`；真正的切换发生在 trap 返回用户态前或调度点。
+- `do_kill`：只表达退出意图——目标存在且未处于 `PF_EXITING` 时置位，若 `wait_state & WT_INTERRUPTED` 则 `wakeup_proc` 唤醒；目标已在退出中返回 `-E_KILLED`，不存在返回 `-E_INVAL`；不直接调用 `do_exit`，目标进程会在 trap 返回或 `do_wait` 醒来时自行退出。
+- 与其他模块关系：依赖模块一的 `sys_exit/sys_yield/sys_kill` 分发，以及模块二、模块三提供的 `do_wait` 与进程复制基础；为整个进程生命周期提供最后的退出、调度与清理闭环。
+
+#### 最终提示词
+
+以下是经过迭代优化后，最终成功实现该功能的提示词（完整版另存为 `lab5_module4_other_syscalls_prompt.md`）：
+
+````markdown
+[PROMPT]
+**任务**：修改 kern/process/proc.c，完成「其余系统调用」功能模块：
+sys_exit → do_exit、sys_yield → do_yield、sys_kill → do_kill。
+
+**操作要求**：必须修改真实文件；只在 lab5/YOUR CODE 占位补全；
+不得让 idleproc/initproc 退出；do_exit 不得释放自己的内核栈与 PCB；
+状态转换、家族链、hash 表、mm 引用计数的修改必须在临界区内完成；
+不得用“直接返回成功”绕过资源回收或状态切换。
+
+[RELY]
+proc_struct{state,pid,kstack,parent,mm,context,tf,pgdir,flags,
+            exit_code,wait_state,cptr/yptr/optr}
+PF_EXITING / WT_CHILD / WT_INTERRUPTED；E_INVAL / E_KILLED
+本工程：current->pgdir 为页目录物理地址，切换用 lsatp(boot_pgdir_pa)；
+子进程僵尸回收在 do_wait 中完成。
+
+[GUARANTEE]
+int do_exit(int error_code);
+int do_yield(void);
+int do_kill(int pid);
+
+[SPECIFICATION]
+## do_exit
+Pre: current 不是 idleproc/initproc。Post: mm 非空时先 lsatp(boot_pgdir_pa)+flush_tlb，
+再 mm_count_dec，降为 0 才 exit_mmap→put_pgdir→mm_destroy，并清空 mm/pgdir；
+置 PROC_ZOMBIE、写 exit_code；父进程以 WT_CHILD 等待则唤醒；
+子进程全部过继给 initproc，维护 cptr/yptr/optr/parent，僵尸子进程唤醒 initproc；
+最后 schedule() 永不返回；不释放 kstack/PCB，不提前 unhash/remove_links。
+Case idleproc/initproc 退出：panic。
+
+## do_yield
+Post: current->need_resched = 1，返回 0；不改 state、不直接 schedule。
+
+## do_kill
+目标存在且未退出：置 PF_EXITING，wait_state & WT_INTERRUPTED 时 wakeup_proc，返回 0；
+已在退出中：返回 -E_KILLED；不存在：返回 -E_INVAL。
+不得同步杀死，退出由目标进程在 trap 返回或 do_wait 醒来时完成。
+````
+
+#### 实现迭代过程
+
+本模块的实现经历了 2 次迭代，过程如下：
+
+---
+
+##### 第一次迭代
+
+按提示词生成/核对 `do_exit`、`do_yield`、`do_kill`，重点处理资源释放顺序、僵尸化与家族链维护。
+
+**遇到的问题：**
+- 问题1：`do_exit` 若先释放用户页表、后切回内核页表，释放过程仍在旧 `satp` 下访问，可能因页表已失效而出错；因此必须先把 `lsatp(boot_pgdir_pa)` + `flush_tlb()` 做完。
+- 问题2：`do_exit` 不能提前 `unhash_proc`/`remove_links`，也不能释放自己的内核栈与 PCB——这些动作属于父进程的 `do_wait`；提前做会让父进程找不到僵尸子进程或重复释放。
+- 问题3：`do_kill` 若实现成同步杀死（直接调用 `do_exit`），会破坏目标进程的运行上下文；正确语义是只置 `PF_EXITING`，由目标进程在 trap 返回用户态或 `do_wait` 醒来时自行退出。
+- 问题4：`do_yield` 若直接调用 `schedule()` 或修改进程状态，会与 `need_resched` 的既有约定冲突，让本可运行的进程失去调度机会。
+
+**问题解决策略：**
+- 针对问题1、问题2：`do_exit` 先切内核页表，再按 `mm_count_dec` 结果决定是否 `exit_mmap → put_pgdir → mm_destroy`；随后置 `PROC_ZOMBIE`、写 `exit_code`，在关中断临界区内唤醒等待中的父进程，并把所有子进程按 `cptr/yptr/optr` 过继给 `initproc`；最后 `schedule()`，不释放自身 kstack/PCB。
+- 针对问题3：`do_kill` 仅置 `PF_EXITING`，按 `wait_state & WT_INTERRUPTED` 决定是否 `wakeup_proc`，并返回 0/`-E_KILLED`/`-E_INVAL`。
+- 针对问题4：`do_yield` 只置 `need_resched = 1`，不改变 `state/wait_state`。
+
+**本轮结果：**
+- `do_exit` 完成 mm 释放、僵尸化、父进程唤醒、子进程过继与调度闭环；
+- `do_yield` 与调度点约定一致，`do_kill` 只表达退出意图。
+
+---
+
+##### 第二次迭代
+
+**遇到的问题：**
+- 问题1：需要确认 `do_exit` 产生的僵尸进程确实由父进程 `do_wait` 回收，而不是自己摘链或无人回收。
+- 问题2：需要验证 `do_kill` 之后目标进程能在正确的时机退出，且不影响父进程的 `wait`。
+
+**问题解决策略：**
+- 针对问题1：与 `do_wait` 的 `unhash_proc → remove_links → put_kstack → kfree` 回收路径对齐；`do_exit` 只负责僵尸化与通知，不碰这些结构。
+- 针对问题2：trap 返回用户态前检查 `current->flags & PF_EXITING` 并调用 `do_exit(-E_KILLED)`、检查 `need_resched` 后 `schedule()`；用 `spin`（fork 后 kill/wait）与 `exit`（退出码回传）验证。
+- 同时确认 `do_yield` 后进程仍能继续运行（`yield` 用户程序）。
+
+**最终结果：**
+
+经过 2 次迭代，该模块最终：
+- `[Test Process Control] PASS`：`do_yield` 置 `need_resched`、`do_kill(-1) == -E_INVAL`、`do_wait(-1) == -E_BAD_PROC`
+- `yield` OK：主动让出 CPU 后进程还能继续运行
+- `exit` OK：子进程退出码经 `waitpid` 正确回传，僵尸进程由父进程回收
+- `spin` OK：fork 后 kill 子进程、wait 正常返回，被 kill 的进程能结束且不影响父进程
+- `make grade` **123/130**（仅本机 GCC16 导致 `divzero` 未真正除零）
+
+**关键改进点总结：**
+1. `do_exit` 严格遵守「先切内核页表、再释放用户页表」「先处理 mm、再僵尸化、再唤醒父进程/过继子进程」的顺序。
+2. 僵尸进程的摘链与资源回收统一交给父进程 `do_wait`，`do_exit` 不提前摘链、不释放 kstack/PCB。
+3. `do_yield` 只置 `need_resched`、`do_kill` 只置 `PF_EXITING`，与调度点和 trap 返回路径的既有状态机保持一致。
+
+---
+
 ### 练习：[练习标题]
 
 **负责人：** [学号-姓名]
@@ -320,7 +570,7 @@ kernel_execve / do_execve / load_icode / do_wait
 - 测试通过的结果（make grade），只有一个
 -->
 
-本阶段覆盖功能模块一、功能模块二的编译、运行与评分验证。
+本阶段覆盖功能模块一、功能模块二、功能模块三、功能模块四的编译、运行与评分验证。
 
 **`make qemu`（默认用户程序 `exit`，验证模块二装载+首次进用户态）关键输出：**
 
@@ -347,6 +597,7 @@ init check memory pass.
 
 - 注入单元测试：`[Test Process Create] PASS`（模块二）、`[Test Syscall] PASS`（模块一）、`[Test Process Control] PASS`
 - 用户程序：`badsegment` / `softint` / `faultread` / `faultreadkernel` / `hello` / `testbss` / `pgdir` / `yield` / `badarg` / `exit` / `spin` / `forktest` 均为 OK
+- 模块三/四专项：`forktest` 连续 32 次 fork/wait 验证 `do_fork → copy_mm → dup_mmap → copy_range` 复制链；`exit` 验证子进程退出码经 `waitpid` 回传与僵尸回收；`spin` 验证 fork 后 kill/wait 的退出意图状态机；`yield` 验证主动让出后仍可继续运行；`[Test Process Control] PASS` 覆盖 `do_yield`/`do_kill`/`do_wait` 约定
 - `divzero` 在本机 GCC 16 下被优化为常量比较，未真正执行除零指令，故缺少 `value is -1.`（课程旧版工具链预期可通过）
 - **Total Score: 123/130**
 
