@@ -1,0 +1,13 @@
+make grade  (lab5)
+========================
+badsegment / softint / faultread / faultreadkernel : OK
+hello / testbss / pgdir / yield / badarg           : OK
+exit / spin / forktest                            : OK
+divzero                                           : WRONG (本机 GCC16 优化掉除零)
+------------------------------------------------
+Injected unit checks:
+  [Test Process Create] PASS
+  [Test Syscall] PASS
+  [Test Process Control] PASS
+------------------------------------------------
+Total Score: 123/130

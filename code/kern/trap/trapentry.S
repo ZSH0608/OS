@@ -1,45 +1,58 @@
 #include <riscv.h>
 
-    .macro SAVE_ALL
+    .altmacro
     .align 2
+    .macro SAVE_ALL
+    LOCAL _restore_kernel_sp
+    LOCAL _save_context
 
-    csrw sscratch, sp
+    # If coming from userspace, preserve the user stack pointer and load
+    # the kernel stack pointer. If we came from the kernel, sscratch
+    # will contain 0, and we should continue on the current stack.
+    csrrw sp, sscratch, sp
+    bnez sp, _save_context
 
+_restore_kernel_sp:
+    csrr sp, sscratch
+_save_context:
     addi sp, sp, -36 * REGBYTES
-    # save gprs
-    STORE  x1,1*REGBYTES(sp)
-    STORE  x3,3*REGBYTES(sp)
-    STORE  x4,4*REGBYTES(sp)
-    STORE  x5,5*REGBYTES(sp)
-    STORE  x6,6*REGBYTES(sp)
-    STORE  x7,7*REGBYTES(sp)
-    STORE  x8,8*REGBYTES(sp)
-    STORE  x9,9*REGBYTES(sp)
-    STORE  x10,10*REGBYTES(sp)
-    STORE  x11,11*REGBYTES(sp)
-    STORE  x12,12*REGBYTES(sp)
-    STORE  x13,13*REGBYTES(sp)
-    STORE  x14,14*REGBYTES(sp)
-    STORE  x15,15*REGBYTES(sp)
-    STORE  x16,16*REGBYTES(sp)
-    STORE  x17,17*REGBYTES(sp)
-    STORE  x18,18*REGBYTES(sp)
-    STORE  x19,19*REGBYTES(sp)
-    STORE  x20,20*REGBYTES(sp)
-    STORE  x21,21*REGBYTES(sp)
-    STORE  x22,22*REGBYTES(sp)
-    STORE  x23,23*REGBYTES(sp)
-    STORE  x24,24*REGBYTES(sp)
-    STORE  x25,25*REGBYTES(sp)
-    STORE  x26,26*REGBYTES(sp)
-    STORE  x27,27*REGBYTES(sp)
-    STORE  x28,28*REGBYTES(sp)
-    STORE  x29,29*REGBYTES(sp)
-    STORE  x30,30*REGBYTES(sp)
-    STORE  x31,31*REGBYTES(sp)
+    # save x registers
+    STORE x0, 0*REGBYTES(sp)
+    STORE x1, 1*REGBYTES(sp)
+    STORE x3, 3*REGBYTES(sp)
+    STORE x4, 4*REGBYTES(sp)
+    STORE x5, 5*REGBYTES(sp)
+    STORE x6, 6*REGBYTES(sp)
+    STORE x7, 7*REGBYTES(sp)
+    STORE x8, 8*REGBYTES(sp)
+    STORE x9, 9*REGBYTES(sp)
+    STORE x10, 10*REGBYTES(sp)
+    STORE x11, 11*REGBYTES(sp)
+    STORE x12, 12*REGBYTES(sp)
+    STORE x13, 13*REGBYTES(sp)
+    STORE x14, 14*REGBYTES(sp)
+    STORE x15, 15*REGBYTES(sp)
+    STORE x16, 16*REGBYTES(sp)
+    STORE x17, 17*REGBYTES(sp)
+    STORE x18, 18*REGBYTES(sp)
+    STORE x19, 19*REGBYTES(sp)
+    STORE x20, 20*REGBYTES(sp)
+    STORE x21, 21*REGBYTES(sp)
+    STORE x22, 22*REGBYTES(sp)
+    STORE x23, 23*REGBYTES(sp)
+    STORE x24, 24*REGBYTES(sp)
+    STORE x25, 25*REGBYTES(sp)
+    STORE x26, 26*REGBYTES(sp)
+    STORE x27, 27*REGBYTES(sp)
+    STORE x28, 28*REGBYTES(sp)
+    STORE x29, 29*REGBYTES(sp)
+    STORE x30, 30*REGBYTES(sp)
+    STORE x31, 31*REGBYTES(sp)
 
-    # get sr, epc, badvaddr, cause
-    csrr s0, sscratch
+    # get sr, epc, tval, cause
+    # Set sscratch register to 0, so that if a recursive exception
+    # occurs, the exception vector knows it came from the kernel
+    csrrw s0, sscratch, x0
     csrr s1, sstatus
     csrr s2, sepc
     csrr s3, 0x143
@@ -52,16 +65,36 @@
     STORE s4, 35*REGBYTES(sp)
     .endm
 
-    /* ==================== 开始改代码 ====================
-     * lab3 → lab4：RESTORE_ALL（与 SAVE_ALL 互逆；最后恢复 sp）
-     * ==================== */
     .macro RESTORE_ALL
-    #lab3:填写你在lab3中实现的代码
+
+    #lab3：填写你在lab3中实现的代码，并进行修改补充 2413157
+    /* ==================== 开始改代码 ==================== */
+    /*
+     * 用户态/内核态双向版本的 RESTORE_ALL：
+     *  - 先取出保存的 sstatus(s1) 与 sepc(s2)；
+     *  - 若 SPP == 0，说明 sret 后将回到用户态：此时把「本次 trapframe 弹出后的
+     *    内核栈顶」写入 sscratch，下次从用户态陷入时 SAVE_ALL 就能换到这个内核栈；
+     *  - 若 SPP == 1（回到内核态），sscratch 保持为 0，表示仍在内核中；
+     *  - 然后恢复 sstatus/sepc 与通用寄存器，最后才恢复 sp（x2）。
+     */
+    LOCAL _save_kernel_sp
+    LOCAL _restore_context
+
     LOAD s1, 32*REGBYTES(sp)
     LOAD s2, 33*REGBYTES(sp)
+
+    andi s0, s1, SSTATUS_SPP
+    bnez s0, _restore_context
+
+_save_kernel_sp:
+    # 返回用户态：保存展开后的内核栈指针到 sscratch
+    addi s0, sp, 36 * REGBYTES
+    csrw sscratch, s0
+_restore_context:
     csrw sstatus, s1
     csrw sepc, s2
 
+    # 恢复除 x0、x2(sp) 以外的通用寄存器
     LOAD x1, 1*REGBYTES(sp)
     LOAD x3, 3*REGBYTES(sp)
     LOAD x4, 4*REGBYTES(sp)
@@ -92,29 +125,27 @@
     LOAD x29, 29*REGBYTES(sp)
     LOAD x30, 30*REGBYTES(sp)
     LOAD x31, 31*REGBYTES(sp)
-
-    # 最后恢复 sp，与 SAVE_ALL 分配 trapframe 严格对应
+    # 最后恢复 sp：回用户态时得到用户栈，回内核态时得到被打断时的内核栈
     LOAD x2, 2*REGBYTES(sp)
-    .endm
     /* ==================== 改代码结束 ==================== */
+    .endm
 
     .globl __alltraps
 __alltraps:
     SAVE_ALL
 
-    /* ==================== 开始改代码 ====================
-     * lab3 → lab4：__alltraps 把 trapframe 指针交给 C 的 trap()
-     * ==================== */
-    #lab3:填写你在lab3中实现的代码
-    # sp should be the same as before "jal trap"
-    move a0, sp
+    #lab3:填写你在lab3中实现的代码 2413157
+    /* ==================== 开始改代码 ==================== */
+    # 把 trapframe 指针（即当前 sp）作为参数 a0 交给 C 函数 trap()
+    move  a0, sp
     jal trap
     /* ==================== 改代码结束 ==================== */
+    # sp should be the same as before "jal trap"
 
     .globl __trapret
 __trapret:
     RESTORE_ALL
-    # go back from supervisor call
+    # return from supervisor call
     sret
  
     .globl forkrets
@@ -122,3 +153,96 @@ forkrets:
     # set stack to this new process's trapframe
     move sp, a0
     j __trapret
+
+    /* ==================== 开始改代码 ==================== */
+    /*
+     * lab5 2413157：kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop)
+     * 内核线程用 ebreak 发起 SYS_exec 时，trapframe 是压在「调用 kernel_execve
+     * 时的内核栈中部」的。load_icode 已把该 trapframe 改写为用户态现场，
+     * 这里把它整体搬到本进程内核栈顶（kstacktop - 36*REGBYTES），再把 sp 指过去
+     * 并走 __trapret 返回用户态。这样以后从用户态陷入时，内核栈从栈顶开始使用，
+     * 不会残留 kernel_execve 的旧栈帧。
+     */
+    .globl kernel_execve_ret
+kernel_execve_ret:
+    # a1 = 新 trapframe 的位置（内核栈顶向下 36 个寄存器宽度）
+    addi a1, a1, -36*REGBYTES
+
+    # 从旧 trapframe(a0) 逐个拷贝 36 个字段到新 trapframe(a1)
+    LOAD s1, 35*REGBYTES(a0)
+    STORE s1, 35*REGBYTES(a1)
+    LOAD s1, 34*REGBYTES(a0)
+    STORE s1, 34*REGBYTES(a1)
+    LOAD s1, 33*REGBYTES(a0)
+    STORE s1, 33*REGBYTES(a1)
+    LOAD s1, 32*REGBYTES(a0)
+    STORE s1, 32*REGBYTES(a1)
+    LOAD s1, 31*REGBYTES(a0)
+    STORE s1, 31*REGBYTES(a1)
+    LOAD s1, 30*REGBYTES(a0)
+    STORE s1, 30*REGBYTES(a1)
+    LOAD s1, 29*REGBYTES(a0)
+    STORE s1, 29*REGBYTES(a1)
+    LOAD s1, 28*REGBYTES(a0)
+    STORE s1, 28*REGBYTES(a1)
+    LOAD s1, 27*REGBYTES(a0)
+    STORE s1, 27*REGBYTES(a1)
+    LOAD s1, 26*REGBYTES(a0)
+    STORE s1, 26*REGBYTES(a1)
+    LOAD s1, 25*REGBYTES(a0)
+    STORE s1, 25*REGBYTES(a1)
+    LOAD s1, 24*REGBYTES(a0)
+    STORE s1, 24*REGBYTES(a1)
+    LOAD s1, 23*REGBYTES(a0)
+    STORE s1, 23*REGBYTES(a1)
+    LOAD s1, 22*REGBYTES(a0)
+    STORE s1, 22*REGBYTES(a1)
+    LOAD s1, 21*REGBYTES(a0)
+    STORE s1, 21*REGBYTES(a1)
+    LOAD s1, 20*REGBYTES(a0)
+    STORE s1, 20*REGBYTES(a1)
+    LOAD s1, 19*REGBYTES(a0)
+    STORE s1, 19*REGBYTES(a1)
+    LOAD s1, 18*REGBYTES(a0)
+    STORE s1, 18*REGBYTES(a1)
+    LOAD s1, 17*REGBYTES(a0)
+    STORE s1, 17*REGBYTES(a1)
+    LOAD s1, 16*REGBYTES(a0)
+    STORE s1, 16*REGBYTES(a1)
+    LOAD s1, 15*REGBYTES(a0)
+    STORE s1, 15*REGBYTES(a1)
+    LOAD s1, 14*REGBYTES(a0)
+    STORE s1, 14*REGBYTES(a1)
+    LOAD s1, 13*REGBYTES(a0)
+    STORE s1, 13*REGBYTES(a1)
+    LOAD s1, 12*REGBYTES(a0)
+    STORE s1, 12*REGBYTES(a1)
+    LOAD s1, 11*REGBYTES(a0)
+    STORE s1, 11*REGBYTES(a1)
+    LOAD s1, 10*REGBYTES(a0)
+    STORE s1, 10*REGBYTES(a1)
+    LOAD s1, 9*REGBYTES(a0)
+    STORE s1, 9*REGBYTES(a1)
+    LOAD s1, 8*REGBYTES(a0)
+    STORE s1, 8*REGBYTES(a1)
+    LOAD s1, 7*REGBYTES(a0)
+    STORE s1, 7*REGBYTES(a1)
+    LOAD s1, 6*REGBYTES(a0)
+    STORE s1, 6*REGBYTES(a1)
+    LOAD s1, 5*REGBYTES(a0)
+    STORE s1, 5*REGBYTES(a1)
+    LOAD s1, 4*REGBYTES(a0)
+    STORE s1, 4*REGBYTES(a1)
+    LOAD s1, 3*REGBYTES(a0)
+    STORE s1, 3*REGBYTES(a1)
+    LOAD s1, 2*REGBYTES(a0)
+    STORE s1, 2*REGBYTES(a1)
+    LOAD s1, 1*REGBYTES(a0)
+    STORE s1, 1*REGBYTES(a1)
+    LOAD s1, 0*REGBYTES(a0)
+    STORE s1, 0*REGBYTES(a1)
+
+    # 真正切换 sp 到新 trapframe，然后按常规路径恢复现场并 sret
+    move sp, a1
+    j __trapret
+    /* ==================== 改代码结束 ==================== */

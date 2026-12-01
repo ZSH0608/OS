@@ -1,16 +1,20 @@
-#include <assert.h>
-#include <clock.h>
-#include <console.h>
 #include <defs.h>
-#include <kdebug.h>
-#include <memlayout.h>
 #include <mmu.h>
+#include <memlayout.h>
+#include <clock.h>
+#include <trap.h>
 #include <riscv.h>
 #include <stdio.h>
-#include <trap.h>
+#include <assert.h>
+#include <console.h>
 #include <vmm.h>
+#include <kdebug.h>
+#include <unistd.h>
+#include <syscall.h>
+#include <error.h>
+#include <sched.h>
+#include <sync.h>
 #include <sbi.h>
-#include <proc.h>
 
 #define TICK_NUM 100
 
@@ -23,8 +27,7 @@ static void print_ticks()
 #endif
 }
 
-/* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S
- */
+/* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */
 void idt_init(void)
 {
     extern void __alltraps(void);
@@ -37,13 +40,20 @@ void idt_init(void)
     set_csr(sstatus, SSTATUS_SUM);
 }
 
+/* trap_in_kernel - test if trap happened in kernel */
+bool trap_in_kernel(struct trapframe *tf)
+{
+    return (tf->status & SSTATUS_SPP) != 0;
+}
+
 void print_trapframe(struct trapframe *tf)
 {
     cprintf("trapframe at %p\n", tf);
+    // cprintf("trapframe at 0x%x\n", tf);
     print_regs(&tf->gpr);
     cprintf("  status   0x%08x\n", tf->status);
     cprintf("  epc      0x%08x\n", tf->epc);
-    cprintf("  badvaddr 0x%08x\n", tf->badvaddr);
+    cprintf("  tval 0x%08x\n", tf->tval);
     cprintf("  cause    0x%08x\n", tf->cause);
 }
 
@@ -85,15 +95,18 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab3 请补充你在lab3中的代码
-/* ==================== 开始改代码 ====================
- * lab3 → lab4：迁入中断/异常处理。
- * 时钟中断改为置 need_resched（lab4 进程调度语义），不再按 lab3 计次关机。
- * ==================== */
-
+//lab3 请补充你在lab3中的代码 2413157
+/* ==================== 开始改代码 ==================== */
+/*
+ * interrupt_handler - 处理中断（scause 最高位为 1）
+ * 去掉最高位得到中断号；本实验真正需要处理的只有 S 态时钟中断：
+ *   重新设置下一次时钟事件，并每 TICK_NUM 次时钟中断给当前进程置
+ *   need_resched，由 trap() 在返回用户态前调用 schedule() 完成抢占。
+ * 注意：lab5 不再调用 print_ticks()，否则 DEBUG_GRADE 下会提前 panic 结束测试。
+ */
 void interrupt_handler(struct trapframe *tf)
 {
-    intptr_t cause = (tf->cause << 1) >> 1;
+    intptr_t cause = (tf->cause << 1) >> 1; // 抹掉最高位的「中断」标志
     switch (cause)
     {
     case IRQ_U_SOFT:
@@ -112,9 +125,10 @@ void interrupt_handler(struct trapframe *tf)
         cprintf("User timer interrupt\n");
         break;
     case IRQ_S_TIMER:
-        /* 设置下次时钟；若已有 current，则请求重调度 */
+        // 设置下一次时钟中断（sbi_set_timer 同时清除 STIP）
         clock_set_next_event();
-        if (current != NULL)
+        // 时间片用完：请求重新调度
+        if (++ticks % TICK_NUM == 0 && current != NULL)
         {
             current->need_resched = 1;
         }
@@ -138,79 +152,107 @@ void interrupt_handler(struct trapframe *tf)
         cprintf("Machine external interrupt\n");
         break;
     default:
-        cprintf("Unknown interrupt: cause %d\n", (int)cause);
         print_trapframe(tf);
         break;
     }
 }
+/* ==================== 改代码结束 ==================== */
 
-/* 读取 pc 处指令长度，供异常处理后跳过非法/断点指令 */
-static int insn_len(uintptr_t pc)
+//lab5 function1 2413157 update exception_handler
+/* ==================== 开始改代码 ==================== */
+void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
+
+/*
+ * fatal_fault - 处理无法恢复的异常
+ *  - 来自用户态：说明用户程序访问了非法地址/执行了非法指令，
+ *    打印原因后以 -E_KILLED 结束该进程，内核与其它进程继续运行；
+ *  - 来自内核态：内核自身出错，打印现场后 panic。
+ * （lab5 尚未实现缺页处理 do_pgfault，所以所有页异常都按非法访问处理。）
+ */
+static void fatal_fault(struct trapframe *tf, const char *msg)
 {
-    uint16_t insn = *(volatile uint16_t *)pc;
-    if ((insn & 0x3) != 0x3)
+    if (!trap_in_kernel(tf) && current != NULL)
     {
-        return 2;
+        cprintf("%s: pid = %d, epc = 0x%08lx, tval = 0x%08lx, killed by kernel.\n",
+                msg, current->pid, tf->epc, tf->tval);
+        do_exit(-E_KILLED);
     }
-    else if ((insn & 0x1f) != 0x1f)
-    {
-        return 4;
-    }
-    else if ((insn & 0x7f) == 0x3f)
-    {
-        return 6;
-    }
-    else if ((insn & 0x7f) == 0x7f)
-    {
-        return 8;
-    }
-    return 0;
+    print_trapframe(tf);
+    panic("%s in kernel.\n", msg);
 }
 
+/*
+ * exception_handler - 处理异常（scause 最高位为 0）
+ * 用户态系统调用相关的两条路径：
+ *  1. CAUSE_USER_ECALL：用户程序执行 ecall。sepc 指向 ecall 本身，
+ *     必须先 epc += 4，否则 sret 回去会再次执行同一条 ecall；随后调用
+ *     syscall() 按 a0 中的编号分发，返回值由 syscall() 写回 tf->gpr.a0。
+ *  2. CAUSE_BREAKPOINT 且 a7 == 10：内核线程通过 kernel_execve 用 ebreak
+ *     "模拟"一次 SYS_exec（内核态无法用 ecall 陷入自身）。同样跳过 ebreak
+ *     （4 字节非压缩指令）后调用 syscall()，成功后用 kernel_execve_ret 把
+ *     trapframe 挪到内核栈顶并以用户态身份 sret 进入新程序。
+ */
 void exception_handler(struct trapframe *tf)
 {
-    int len;
     switch (tf->cause)
     {
+    case CAUSE_MISALIGNED_FETCH:
+        fatal_fault(tf, "Instruction address misaligned");
+        break;
+    case CAUSE_FETCH_ACCESS:
+        fatal_fault(tf, "Instruction access fault");
+        break;
     case CAUSE_ILLEGAL_INSTRUCTION:
-        cprintf("Exception Type: Illegal instruction\n");
-        cprintf("Illegal instruction at %p\n", tf->epc);
-        len = insn_len(tf->epc);
-        if (len == 0)
-        {
-            print_trapframe(tf);
-        }
-        else
-        {
-            tf->epc += len;
-        }
+        fatal_fault(tf, "Illegal instruction");
         break;
     case CAUSE_BREAKPOINT:
-        cprintf("Exception Type: breakpoint\n");
-        cprintf("Breakpoint at %p\n", tf->epc);
-        len = insn_len(tf->epc);
-        if (len == 0)
+        cprintf("Breakpoint\n");
+        if (tf->gpr.a7 == 10)
         {
-            print_trapframe(tf);
-        }
-        else
-        {
-            tf->epc += len;
+            // kernel_execve 发起的 SYS_exec：跳过 ebreak 后转入系统调用分发
+            tf->epc += 4;
+            syscall();
+            // 执行成功：把新的用户态 trapframe 搬到内核栈顶并返回用户态（不返回）
+            kernel_execve_ret(tf, current->kstack + KSTACKSIZE);
         }
         break;
-    case CAUSE_MISALIGNED_FETCH:
-    case CAUSE_FETCH_ACCESS:
     case CAUSE_MISALIGNED_LOAD:
+        fatal_fault(tf, "Load address misaligned");
+        break;
     case CAUSE_LOAD_ACCESS:
+        fatal_fault(tf, "Load access fault");
+        break;
     case CAUSE_MISALIGNED_STORE:
+        fatal_fault(tf, "AMO address misaligned");
+        break;
     case CAUSE_STORE_ACCESS:
+        fatal_fault(tf, "Store/AMO access fault");
+        break;
     case CAUSE_USER_ECALL:
+        // 用户态系统调用：先越过 ecall，再分发
+        tf->epc += 4;
+        syscall();
+        break;
     case CAUSE_SUPERVISOR_ECALL:
+        cprintf("Environment call from S-mode\n");
+        tf->epc += 4;
+        syscall();
+        break;
     case CAUSE_HYPERVISOR_ECALL:
+        cprintf("Environment call from H-mode\n");
+        break;
     case CAUSE_MACHINE_ECALL:
+        cprintf("Environment call from M-mode\n");
+        break;
     case CAUSE_FETCH_PAGE_FAULT:
+        fatal_fault(tf, "Instruction page fault");
+        break;
     case CAUSE_LOAD_PAGE_FAULT:
+        fatal_fault(tf, "Load page fault");
+        break;
     case CAUSE_STORE_PAGE_FAULT:
+        fatal_fault(tf, "Store/AMO page fault");
+        break;
     default:
         print_trapframe(tf);
         break;
@@ -219,15 +261,8 @@ void exception_handler(struct trapframe *tf)
 /* ==================== 改代码结束 ==================== */
 
 
-/* *
- * trap - handles or dispatches an exception/interrupt. if and when trap()
- * returns,
- * the code in kern/trap/trapentry.S restores the old CPU state saved in the
- * trapframe and then uses the iret instruction to return from the exception.
- * */
-void trap(struct trapframe *tf)
+static inline void trap_dispatch(struct trapframe *tf)
 {
-    // dispatch based on what type of trap occurred
     if ((intptr_t)tf->cause < 0)
     {
         // interrupts
@@ -237,5 +272,42 @@ void trap(struct trapframe *tf)
     {
         // exceptions
         exception_handler(tf);
+    }
+}
+
+/* *
+ * trap - handles or dispatches an exception/interrupt. if and when trap() returns,
+ * the code in kern/trap/trapentry.S restores the old CPU state saved in the
+ * trapframe and then uses the iret instruction to return from the exception.
+ * */
+void trap(struct trapframe *tf)
+{
+    // dispatch based on what type of trap occurred
+    //    cputs("some trap");
+    if (current == NULL)
+    {
+        trap_dispatch(tf);
+    }
+    else
+    {
+        struct trapframe *otf = current->tf;
+        current->tf = tf;
+
+        bool in_kernel = trap_in_kernel(tf);
+
+        trap_dispatch(tf);
+
+        current->tf = otf;
+        if (!in_kernel)
+        {
+            if (current->flags & PF_EXITING)
+            {
+                do_exit(-E_KILLED);
+            }
+            if (current->need_resched)
+            {
+                schedule();
+            }
+        }
     }
 }
