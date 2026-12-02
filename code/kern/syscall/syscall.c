@@ -4,6 +4,7 @@
 #include <trap.h>
 #include <stdio.h>
 #include <pmm.h>
+#include <vmm.h>
 #include <assert.h>
 #include <error.h>
 
@@ -91,6 +92,13 @@ sys_pgdir(uint64_t arg[])
     print_pgdir();
     return 0;
 }
+
+/* SYS_getcow：返回内核累计的 COW 缺页次数（lab5 challenge 测试用） */
+static int
+sys_getcow(uint64_t arg[])
+{
+    return (int)pgfault_num;
+}
 /* ==================== 改代码结束 ==================== */
 
 static int (*syscalls[])(uint64_t arg[]) = {
@@ -103,6 +111,7 @@ static int (*syscalls[])(uint64_t arg[]) = {
     [SYS_getpid]            sys_getpid,
     [SYS_putc]              sys_putc,
     [SYS_pgdir]             sys_pgdir,
+    [SYS_getcow]            sys_getcow,
 };
 
 #define NUM_SYSCALLS        ((sizeof(syscalls)) / (sizeof(syscalls[0])))

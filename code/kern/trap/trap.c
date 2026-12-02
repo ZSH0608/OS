@@ -245,13 +245,22 @@ void exception_handler(struct trapframe *tf)
         cprintf("Environment call from M-mode\n");
         break;
     case CAUSE_FETCH_PAGE_FAULT:
-        fatal_fault(tf, "Instruction page fault");
+        if (do_pgfault(current->mm, tf->tval, 0) != 0)
+        {
+            fatal_fault(tf, "Instruction page fault");
+        }
         break;
     case CAUSE_LOAD_PAGE_FAULT:
-        fatal_fault(tf, "Load page fault");
+        if (do_pgfault(current->mm, tf->tval, 0) != 0)
+        {
+            fatal_fault(tf, "Load page fault");
+        }
         break;
     case CAUSE_STORE_PAGE_FAULT:
-        fatal_fault(tf, "Store/AMO page fault");
+        if (do_pgfault(current->mm, tf->tval, 1) != 0)
+        {
+            fatal_fault(tf, "Store/AMO page fault");
+        }
         break;
     default:
         print_trapframe(tf);

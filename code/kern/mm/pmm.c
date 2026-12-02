@@ -391,9 +391,11 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
  * copy_range - 把进程 A 页表 from 中 [start, end) 范围内的用户页复制到进程 B 的页表 to
  * 调用链：do_fork -> copy_mm -> dup_mmap -> copy_range
  *  - 以页为单位遍历；若 A 的某个二级页表都不存在，直接跳到下一个 PTSIZE 边界；
- *  - 对 A 中每个有效 PTE：为 B 分配新物理页，整页 memcpy 内容，
- *    再用与 A 相同的用户权限位把新页映射到 B 的同一虚拟地址；
- *  - share 参数用于将来的 COW（写时复制），本实验采用「直接复制」，暂不使用。
+ *  - share=false：为 B 分配新物理页，整页 memcpy 内容，再按 A 的用户权限映射到 B；
+ *  - share=true （COW 写时复制，lab5 challenge）：
+ *      可写页 -> 父、子双方 PTE 都去掉 PTE_W 并加 PTE_COW，共享同一物理页；
+ *      只读页 -> 直接共享同一物理页（不加 COW，永远不触发写缺页）。
+ *    真正的页复制推迟到任一方首次写入，由缺页处理 do_pgfault 完成。
  */
 int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end,
                bool share)
@@ -412,31 +414,50 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end,
         }
         if (*ptep & PTE_V)
         {
-            // 在 B 的页表中取得（必要时创建）对应 PTE
-            if ((nptep = get_pte(to, start, 1)) == NULL)
-            {
-                return -E_NO_MEM;
-            }
-            uint32_t perm = (*ptep & PTE_USER); // 继承 A 的用户权限位
+            uint32_t perm = (*ptep & PTE_USER);  // 继承 A 的用户权限位（含 PTE_V）
             struct Page *page = pte2page(*ptep); // A 中的物理页
-            struct Page *npage = alloc_page();   // 为 B 新分配的物理页
             assert(page != NULL);
-            if (npage == NULL)
+
+            if (share)
             {
-                return -E_NO_MEM;
+                // COW：父子共享同一物理页。可写页去写权限 + 打 COW 标记，
+                // 只读页保持只读直接共享（不加 COW，避免写只读页被误当成 COW）。
+                if (perm & PTE_W)
+                {
+                    perm = (perm & ~PTE_W) | PTE_COW;
+                    // 父进程 PTE 必须同步去写，否则父进程写不会触发缺页复制
+                    *ptep = pte_create(page2ppn(page), PTE_V | perm);
+                    tlb_invalidate(from, start);
+                }
+                // 子进程映射到同一物理页（page_insert 内部使 page->ref +1）
+                if (page_insert(to, page, start, perm) != 0)
+                {
+                    return -E_NO_MEM;
+                }
             }
-            int ret = 0;
-            // (1)(2) 通过内核虚拟地址访问两块物理页
-            void *src_kvaddr = page2kva(page);
-            void *dst_kvaddr = page2kva(npage);
-            // (3) 整页复制内容
-            memcpy(dst_kvaddr, src_kvaddr, PGSIZE);
-            // (4) 在 B 中建立 start -> npage 的映射
-            ret = page_insert(to, npage, start, perm);
-            if (ret != 0)
+            else
             {
-                free_page(npage);
-                return ret;
+                // 直接复制：为 B 分配新物理页并整页复制
+                pte_t *nptep;
+                if ((nptep = get_pte(to, start, 1)) == NULL)
+                {
+                    return -E_NO_MEM;
+                }
+                struct Page *npage = alloc_page(); // 为 B 新分配的物理页
+                if (npage == NULL)
+                {
+                    return -E_NO_MEM;
+                }
+                int ret = 0;
+                // 通过内核虚拟地址访问两块物理页，整页复制内容
+                memcpy(page2kva(npage), page2kva(page), PGSIZE);
+                // 在 B 中建立 start -> npage 的映射
+                ret = page_insert(to, npage, start, perm);
+                if (ret != 0)
+                {
+                    free_page(npage);
+                    return ret;
+                }
             }
         }
         start += PGSIZE;

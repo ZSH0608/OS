@@ -31,6 +31,7 @@ void yield(void);
 int kill(int pid);
 int getpid(void);
 void print_pgdir(void);
+int getcow(void);
 
 #endif /* !__USER_LIBS_ULIB_H__ */
 

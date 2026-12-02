@@ -37,6 +37,9 @@
 static void check_vmm(void);
 static void check_vma_struct(void);
 
+// 缺页计数：lab5 只有 COW 会走 do_pgfault，故它即 COW 触发次数（challenge 用）
+volatile unsigned int pgfault_num = 0;
+
 // mm_create -  alloc a mm_struct & initialize it.
 struct mm_struct *
 mm_create(void)
@@ -228,7 +231,7 @@ int dup_mmap(struct mm_struct *to, struct mm_struct *from)
 
         insert_vma_struct(to, nvma);
 
-        bool share = 0; // 本实验不做写时复制，直接整页复制
+        bool share = 1; // COW：父子共享物理页，写时才真正复制（lab5 challenge）
         if (copy_range(to->pgdir, from->pgdir, vma->vm_start, vma->vm_end, share) != 0)
         {
             return -E_NO_MEM;
@@ -238,6 +241,73 @@ int dup_mmap(struct mm_struct *to, struct mm_struct *from)
 }
 /* ==================== 改代码结束 ==================== */
 
+
+/*
+ * do_pgfault - 缺页处理（lab5 challenge：仅处理 COW 写缺页）
+ * @mm:    发生缺页的进程地址空间
+ * @addr:  触发缺页的虚拟地址（来自 stval，即 trapframe.tval）
+ * @write: 是否为写缺页（CAUSE_STORE_PAGE_FAULT 为 1，LOAD/FETCH 为 0）
+ *
+ * 只有「对带 PTE_COW 标记的页进行写」才需要处理：
+ *   - page->ref > 1：仍有多个进程共享该物理页，分配新页、整页复制，
+ *     以可写权限重映射到 addr（page_insert 会自动回收旧映射并使旧页 ref-1）；
+ *   - page->ref == 1：只剩当前进程在用，原地清 COW、补回 PTE_W 即可。
+ * 其余缺页（读只读页、写不可写页、地址未映射）一律返回错误，由上层按非法访问处理。
+ * 注意：缺页不推进 sepc，处理完后返回 trap 路径会重新执行触发缺页的那条指令。
+ */
+int
+do_pgfault(struct mm_struct *mm, uintptr_t addr, bool write)
+{
+    // 1. 找到覆盖 addr 的 vma；找不到或 addr 在区间外 → 非法访问
+    struct vma_struct *vma = find_vma(mm, addr);
+    if (vma == NULL || vma->vm_start > addr)
+    {
+        return -E_INVAL;
+    }
+
+    // 2. 取末级 PTE（只查不建）；页表不存在或页未映射 → lab5 无按需调页，非法
+    pte_t *ptep = get_pte(mm->pgdir, addr, 0);
+    if (ptep == NULL || !(*ptep & PTE_V))
+    {
+        return -E_INVAL;
+    }
+
+    // 3. 写缺页 + COW 标记 → 触发写时复制
+    if (write && (*ptep & PTE_COW))
+    {
+        pgfault_num++;
+        struct Page *page = pte2page(*ptep);
+        // 恢复该页应有的用户可写权限（去掉 COW，补回 PTE_W，保留 R/X/U 位）
+        uint32_t perm = (*ptep & PTE_USER) | PTE_W;
+
+        if (page_ref(page) > 1)
+        {
+            // 多个进程共享：分配新页并复制，当前进程得到独立可写副本
+            struct Page *npage = alloc_page();
+            if (npage == NULL)
+            {
+                return -E_NO_MEM;
+            }
+            memcpy(page2kva(npage), page2kva(page), PGSIZE);
+            // page_insert：npage ref+1；旧 PTE 指向 page，page_remove_pte 使其 ref-1
+            if (page_insert(mm->pgdir, npage, addr, perm) != 0)
+            {
+                free_page(npage);
+                return -E_NO_MEM;
+            }
+        }
+        else
+        {
+            // 只剩一个引用：原地清 COW、补回写权限
+            *ptep = pte_create(page2ppn(page), PTE_V | perm);
+            tlb_invalidate(mm->pgdir, addr);
+        }
+        return 0;
+    }
+
+    // 4. 其他缺页一律非法
+    return -E_INVAL;
+}
 
 
 void exit_mmap(struct mm_struct *mm)

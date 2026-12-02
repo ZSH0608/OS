@@ -71,3 +71,8 @@ sys_pgdir(void) {
     return syscall(SYS_pgdir);
 }
 
+int
+sys_getcow(void) {
+    return syscall(SYS_getcow);
+}
+
