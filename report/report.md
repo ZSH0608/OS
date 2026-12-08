@@ -28,25 +28,23 @@
 
 本实验的主要目的是：
 
-1. [目的1：例如，理解用户态进程如何通过系统调用进入内核]
-2. [目的2：例如，掌握进程创建、执行、退出的完整生命周期]
-3. [目的3：例如，学习使用 AI 辅助开发操作系统核心功能]
+1. 目的1：理解用户态进程如何通过系统调用进入内核
+2. 目的2：掌握进程创建、执行、退出的完整生命周期
+3. 目的3：学习使用 AI 辅助开发操作系统核心功能
 
 ---
 
 ## 二、实验环境
 
-你们使用的 AI 工具
+
 
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 |------|------------|---------|------|
-| 学号1-姓名1 | [例如：Cline（VS Code插件） / Claude Code（终端 Agent） / DeepSeek Harness等] | [例如：Claude Sonnet 4.5 / GPT-5.5 / DeepSeek-V4-Flash等] | [可选：特殊配置等] |
-| 学号2-姓名2 | | | |
-| 学号3-姓名3 | | | |
+| 2413157-张书晗 | Codex（Cursor插件），Claude Code（终端 Agent） | gpt-6 Astra, Claude Fable 5.1 | |
+| 2411514-蒲富坤 | Claude Code（终端 Agent）, Codex（VS Code插件） | gpt-6 Astra, deepseek-v4-pro | |
+| 2412888-刚栋冰 | Claude Code（终端 Agent）, Codex（VS Code插件） | gpt-6 Astra, Claude Fable 5.1 | |
 
-**说明：**
-- **AI 编程工具**：指具体使用的终端工具、编辑器插件、桌面应用或浏览器界面
-- **底层模型**：指该工具使用的大语言模型及版本
+构建环境：交叉工具链 `riscv64-unknown-elf-*`（10.2.0，GNU as 2.47）、模拟器 `qemu-system-riscv64`（10.2），均在 WSL 中运行。
 
 ---
 
@@ -54,27 +52,54 @@
 
 ### 2.1 本章节的逻辑主线
 
-[请用自己的话描述本章实验的核心主线，例如：
-- 本章围绕哪个核心主题展开？（例如：用户进程管理、虚拟内存、文件系统等）
-- 整个实验解决什么问题？（例如：如何让用户程序运行在操作系统之上）]
+本章围绕**用户进程管理**展开，核心主线是：在已有的内核线程、页表、中断和调度基础上，建立用户态与内核态的边界，让用户程序真正运行在 ucore 之上，并用 `fork`/`exec`/`exit`/`wait`/`kill` 闭合进程的完整生命周期。
+
+整个实验要解决的问题可以拆成四层：
+
+1. **用户态如何请求内核服务**：用户程序执行 `ecall`，硬件以 `CAUSE_USER_ECALL` 陷入 S 态；`exception_handler` 前移 `epc` 后调用 `syscall()`，按 `a0` 的调用号查表分发到 `sys_*`，再转交 `do_*` 完成实际语义，最后把返回值写回 `tf->gpr.a0`。这是用户态与内核态之间唯一的受控通道。
+2. **第一个用户进程如何产生**：`proc_init` 创建 `initproc`，`init_main` 再创建 `user_main`；`user_main` 通过 `kernel_execve`（`ebreak` + `a7=10` 约定）走 trap 返回路径，`do_execve`/`load_icode` 构造新的 mm、页目录、用户栈和 trapframe，最终 `sret` 进入 U 态执行用户程序。
+3. **多个用户进程如何并存**：`do_fork` 为子进程分配 PCB 与内核栈，`copy_mm`/`dup_mmap`/`copy_range` 按 vma 与页粒度复制父进程的地址空间，使父子虚拟地址相同但物理页独立，修改互不影响。
+4. **进程如何结束与回收**：`do_exit` 释放地址空间、僵尸化并记录退出码，唤醒父进程并把子进程过继给 `initproc`；`do_wait` 找到僵尸后摘链并释放内核栈/PCB；`do_yield` 置 `need_resched`，`do_kill` 置 `PF_EXITING`，由 trap 返回路径和调度器在安全点完成抢占与退出。
+
+最后，Challenge 在模块三的复制链上引入**写时复制（COW）**：`copy_range` 对可写页改为共享并打 `PTE_COW`，`do_pgfault` 在真正写入时再复制页面，在不改变 fork 用户语义的前提下减少物理页复制。
+
+整条主线可以用一条执行链概括：
+
+```text
+U 态 ecall → trap → syscall 分发 → do_* → 返回 a0 → sret 回 U 态
+                    │
+                    ├─ fork: do_fork → copy_mm → dup_mmap → copy_range（COW 时 + do_pgfault）
+                    ├─ exec: do_execve → load_icode → 改写 trapframe → sret 进 U 态
+                    └─ exit: do_exit → 僵尸化 → 父进程 do_wait 回收
+```
+
+可观察的验收结果对应到：`[Test Process Create]`/`[Test Syscall]`/`[Test Process Control]` 三个注入测试 PASS，`make qemu` 能看到 `exit pass.` 与 `init check memory pass.`，`make grade` 全部用户程序通过。
 
 ### 2.2 功能的逐步实现
 
-[说明本章实验是按照什么顺序逐步实现各个功能的，以及为什么要按这个顺序，例如：
+本章按**依赖关系**分五个阶段推进，每一步都建立在前一步已经可运行、可验证的基础上：
 
-1. 首先实现**功能A** → 为什么首先实现这个？（例如：建立系统调用接口是后续所有用户态功能的基础）
-2. 接着再完善**功能B** → 为什么接着实现这个？（例如：有了系统调用后，需要能够加载和启动第一个用户进程）
-3. 然后完成**功能C** → 为什么然后实现这个？（例如：有了第一个进程后，需要实现进程复制功能）
-4. 最后补充了**功能D** → 为什么最后实现这个？（例如：最后完善进程退出和清理机制，形成完整闭环）]
+1. **先实现用户态系统调用（模块一）**
+   为什么先做：`ecall → exception_handler → syscall` 是用户程序进入内核的唯一入口。没有这条通道，后续的 `fork`/`exec`/`exit` 即使在内核里实现了，用户程序也无法调用。先做它还能让 `[Test Syscall]` 独立验证 `epc` 前进、调用号分发和非法编号返回 `-E_INVAL` 的约定。
+
+2. **接着创建并加载第一个用户进程（模块二）**
+   为什么接着做：系统调用通道就绪后，才能让 `user_main` 通过 `exec` 装载 ELF。本阶段打通 `proc_init → init_main → user_main → kernel_execve → do_execve → load_icode → sret`，第一次真正从 S 态进入 U 态。只有第一个用户程序能跑起来，后续的 fork、wait、exit 才有真实的执行主体。
+
+3. **然后实现用户进程复制（模块三）**
+   为什么然后做：第一个用户进程运行后，才能用 `fork` 验证“复制”这条最复杂的路径——PCB、内核栈、trapframe、mm、页目录、vma、物理页都要正确复制，并且父子地址空间独立。`do_fork → copy_mm → dup_mmap → copy_range` 的顺序也体现了从进程级到 vma 级再到页级的逐层分解。
+
+4. **最后补齐其余系统调用（模块四）**
+   为什么最后做：有了多个进程之后，必须有退出、等待和杀死机制，否则进程只生不死，僵尸和内核栈/PCB 会持续泄漏。`do_exit` 僵尸化、`do_wait` 回收、`do_yield` 让出、`do_kill` 置退出意图，再与 trap 返回路径、调度器、`PF_EXITING` 状态机配合，才能形成“创建 → 运行 → 退出 → 回收”的闭环。`init_main` 最后的进程表断言和 `init check memory pass.` 就是对这个闭环的验证。
+
+5. **最后在复制链上完成 COW Challenge**
+   为什么放在最后：COW 是对模块三 `copy_range`/`dup_mmap` 的优化，必须建立在“普通 fork 已经正确”的前提上。它把“复制所有页”改为“共享可写页 + 写时缺页复制”，并新增 `do_pgfault` 与 `SYS_getcow` 测试入口；改造后必须保证 `make grade` 不回归，因此适合作为收尾阶段。
+
+这个顺序本质上是**依赖驱动**的：系统调用 → 第一个用户进程 → 进程复制 → 生命周期闭环 → 复制优化。每一步都有对应的注入测试或用户程序可观察结果，出现问题时也能快速定位到当前阶段的边界。
 
 ---
 
 ## 四、实验内容与实现
 
-<!-- 
-说明：本部分按照 exercises 文档中的练习顺序组织
-每个功能模块或者练习中可能包含多项任务，请根据实际情况调整
--->
 
 ### 功能模块一：用户态系统调用功能
 
@@ -181,7 +206,7 @@ sys_exit/fork/wait/exec/yield/kill 转交对应 do_*；sys_getpid 返回 current
 经过 2 次迭代，该模块最终：
 - `[Test Syscall] PASS`（`epc` 从 `0x1000` 变为 `0x1004`，`getpid` 正确，非法编号返回 `-E_INVAL`）
 - `make qemu` 能跑通默认 `exit` 用户程序（fork/wait/exit/putc 链路）
-- `make grade` 总分 123/130（除本机 GCC16 优化导致 `divzero` 未真正除零外，其余用户程序检查通过）
+- `make grade` 总分 130/130（课程交叉工具链 `riscv64-unknown-elf-gcc 10.2.0` 下全部用例通过）
 
 **关键改进点总结：**
 1. 在 `[SPECIFICATION]` 中把非法系统调用从“可 panic”收紧为“必须返回 `-E_INVAL`”，与 `test_lab5_syscall` 对齐。
@@ -288,7 +313,7 @@ kernel_execve / do_execve / load_icode / do_wait
 经过 2 次迭代，该模块最终：
 - `make qemu`：`kernel_execve(exit)` → 用户态运行 → `exit pass.` → `init check memory pass.`
 - `[Test Process Create] PASS`；用户程序装载链路（hello/exit/yield/forktest 等）通过
-- `make grade` **123/130**（仅本机 GCC16 导致 `divzero` 未真正除零）
+- `make grade` **130/130**（课程交叉工具链 `riscv64-unknown-elf-gcc 10.2.0` 下全部用例通过，`divzero` 也执行了真正的除零）
 
 **关键改进点总结：**
 1. 提示词把「不能只调用 `do_execve`」写成硬约束，避免生成停在 S 态的伪实现。
@@ -418,7 +443,7 @@ page_insert 失败必须 free_page；保留 share 参数。
 - `[Test Process Create] PASS`：`idleproc`/`initproc` 的 pid、状态、父子关系与 `context` 均由 fork 链路正确建立
 - `forktest` OK：32 个子进程全部创建、独立运行并退出，`wait` 收齐且无 “fork claimed to work”/“wait stopped early”
 - `exit` / `spin` / `badarg` OK：fork 后父子独立调度、子进程退出码正确回传、`waitpid` 正常
-- `make grade` **123/130**（仅本机 GCC16 导致 `divzero` 未真正除零）
+- `make grade` **130/130**（课程交叉工具链 `riscv64-unknown-elf-gcc 10.2.0` 下全部用例通过，`divzero` 也执行了真正的除零）
 
 **关键改进点总结：**
 1. `[RELY]` 中明确 `proc->pgdir` 为物理地址、`mm->pgdir` 为虚拟地址、切换用 `lsatp`，避免照搬经典 ucore 的 `cr3`。
@@ -538,7 +563,7 @@ Post: current->need_resched = 1，返回 0；不改 state、不直接 schedule�
 - `yield` OK：主动让出 CPU 后进程还能继续运行
 - `exit` OK：子进程退出码经 `waitpid` 正确回传，僵尸进程由父进程回收
 - `spin` OK：fork 后 kill 子进程、wait 正常返回，被 kill 的进程能结束且不影响父进程
-- `make grade` **123/130**（仅本机 GCC16 导致 `divzero` 未真正除零）
+- `make grade` **130/130**（课程交叉工具链 `riscv64-unknown-elf-gcc 10.2.0` 下全部用例通过，`divzero` 也执行了真正的除零）
 
 **关键改进点总结：**
 1. `do_exit` 严格遵守「先切内核页表、再释放用户页表」「先处理 mm、再僵尸化、再唤醒父进程/过继子进程」的顺序。
@@ -547,13 +572,6 @@ Post: current->need_resched = 1，返回 0；不改 state、不直接 schedule�
 
 ---
 
-### 练习：[练习标题]
-
-**负责人：** [学号-姓名]
-
-[按照练习的具体要求进行解答]
-
----
 
 ### Challenge：实现 Copy-on-Write（COW）机制
 
@@ -758,7 +776,7 @@ init check memory pass.
 
 三条结论都可从日志直接读出：隔离性（父进程仍为 `0xdeadbeef`）、`ref==1` 快路径（`0x22222222`）、惰性复制（COW 计数 0→4）。`init check memory pass.` 说明 COW 的引用计数与退出回收没有泄漏。
 
-**回归验证**：COW 作用于所有 fork，因此重新跑 `make grade` 确认标准测试不回归，结果 **123/130**，与改造前完全一致（唯一 `divzero` 为本机 GCC16 优化导致，非本 challenge 引入）。`forktest`（连续 32 次 fork/wait）、`exit`、`spin`、`badarg` 均 OK，说明共享页在频繁复制、退出、杀死等场景下引用计数正确。
+**回归验证**：COW 作用于所有 fork，因此重新跑 `make grade` 确认标准测试不回归，结果 **130/130**，与改造前完全一致（此前本机 GCC16 下 `divzero` 的优化问题，在课程交叉工具链下不再出现）。`forktest`（连续 32 次 fork/wait）、`exit`、`spin`、`badarg` 均 OK，说明共享页在频繁复制、退出、杀死等场景下引用计数正确。
 
 #### 五、Dirty COW 参照分析
 
@@ -788,16 +806,12 @@ lab5 的用户程序采用 **Link-in-Kernel（链接进内核）** 方式，而�
 
 **问题解决策略：** 针对 (1)，`copy_range` 只在 `perm & PTE_W` 时才去写打 COW，只读页直接共享；针对 (2)，梳理 `page_insert` 内部语义（新页 ref+1、旧映射 `page_remove_pte` 使旧页 ref-1），删除手动回收。
 
-**最终结果：** 见上文测试日志，`cowtest pass.` 且 `make grade` 保持 123/130 不回归。关键改进点：① 只对可写页打 COW，避免把非法写误判为 COW；② `ref==1` 走原地快路径、`ref>1` 才真正复制；③ 依赖 `page_insert` 统一维护引用计数，避免手工增减出错。
+**最终结果：** 见上文测试日志，`cowtest pass.` 且 `make grade` 保持 130/130 不回归。关键改进点：① 只对可写页打 COW，避免把非法写误判为 COW；② `ref==1` 走原地快路径、`ref>1` 才真正复制；③ 依赖 `page_insert` 统一维护引用计数，避免手工增减出错。
 
 ## 五、测试与验证
 
-<!-- 根据该实验的具体情况，提供完整的测试运行截图，应包含：
-- 编译及运行成功的输出（make qemu），可能有多个
-- 测试通过的结果（make grade），只有一个
--->
 
-本阶段覆盖功能模块一、功能模块二、功能模块三、功能模块四的编译、运行与评分验证。
+本阶段覆盖功能模块一、功能模块二、功能模块三、功能模块四以及 COW Challenge 的编译、运行与评分验证。
 
 **`make qemu`（默认用户程序 `exit`，验证模块二装载+首次进用户态）关键输出：**
 
@@ -825,17 +839,17 @@ init check memory pass.
 - 注入单元测试：`[Test Process Create] PASS`（模块二）、`[Test Syscall] PASS`（模块一）、`[Test Process Control] PASS`
 - 用户程序：`badsegment` / `softint` / `faultread` / `faultreadkernel` / `hello` / `testbss` / `pgdir` / `yield` / `badarg` / `exit` / `spin` / `forktest` 均为 OK
 - 模块三/四专项：`forktest` 连续 32 次 fork/wait 验证 `do_fork → copy_mm → dup_mmap → copy_range` 复制链；`exit` 验证子进程退出码经 `waitpid` 回传与僵尸回收；`spin` 验证 fork 后 kill/wait 的退出意图状态机；`yield` 验证主动让出后仍可继续运行；`[Test Process Control] PASS` 覆盖 `do_yield`/`do_kill`/`do_wait` 约定
-- `divzero` 在本机 GCC 16 下被优化为常量比较，未真正执行除零指令，故缺少 `value is -1.`（课程旧版工具链预期可通过）
-- **Total Score: 123/130**
+- `divzero` 执行了真正的除零指令，输出包含预期的 `value is -1.`，结果为 OK（此前在本机 GCC 16 下曾被优化为常量比较，改用课程交叉工具链 `riscv64-unknown-elf-gcc 10.2.0` 重新构建后不再出现）
+- **Total Score: 130/130**
 
-**测试截图：**
+**测试截图（WSL + 课程交叉工具链 `make grade`，总分 130/130）：**
 
-![测试结果截图](./images/test_result.png)
+![make grade 结果](./images/make_grade.png)
 
 **COW Challenge 验证：**
 
 - `make build-cowtest && make qemu` 输出 `cowtest pass.`，隔离性、`ref==1` 快路径、惰性复制（COW 计数 0→4）三项断言全部通过，完整日志见 `images/cowtest.log`。
-- 改造后 `make grade` 仍为 **123/130**，与改造前一致，证明 COW 未破坏任何标准功能。
+- 改造后 `make grade` 仍为 **130/130**，与改造前一致，证明 COW 未破坏任何标准功能。
 
 ---
 
@@ -843,12 +857,44 @@ init check memory pass.
 
 ### 对操作系统的理解
 
-1. 列出你们认为本实验中重要的知识点，以及与对应的 OS 原理中的知识点，并简要说明二者的含义、关系和差异
-2. 列出你们认为 OS 原理中很重要、但在本实验中没有对应上的知识点
+#### 1. 本实验知识点与 OS 原理的对应
+
+本实验把 OS 原理中的进程管理、虚拟内存和系统调用从概念落到了可运行的 RISC-V 代码上。主要对应关系如下：
+
+| 实验中的知识点 | 对应的 OS 原理 | 含义、关系与差异 |
+|---|---|---|
+| 特权级与 trap：U/S 态、`ecall`/`ebreak`、`stvec/sepc/scause/sstatus`、trapframe、`sscratch` 内核栈切换 | 中断/异常与系统调用机制 | 原理：CPU 用特权级隔离用户与内核，异常/中断保存现场后转入内核。实验实现了 U→S 的栈切换与最基本的时钟/系统调用/页错误处理；真实 OS 还要处理嵌套中断、信号、审计、SMP 同步等。 |
+| 系统调用 ABI 与分发：`a0` 编号、`a1~a5` 参数、`a0` 返回值、`syscalls[]` 表、非法编号 `-E_INVAL` | 系统调用接口/用户内核边界 | 原理：系统调用是用户程序请求内核服务的唯一合法入口，需要约定参数传递、返回值和错误码。实验用寄存器传参 + 固定调用号表，省略了参数深拷贝、信号中断、`ERESTART` 等真实内核细节。 |
+| PCB 与进程状态机：`proc_struct`、`UNINIT/RUNNABLE/SLEEPING/ZOMBIE`、`proc_list`/hash、`parent/cptr/yptr/optr` | 进程管理与进程控制块 | 原理：PCB 记录进程身份、状态、资源和切换上下文。实验的 PCB 只保留教学必需字段（无 fd、信号、凭据、优先级、cgroup），状态机也只有四个状态；真实 `task_struct` 复杂得多。 |
+| 地址空间管理：`mm_struct`、vma、页目录、`satp`、PTE 权限 | 虚拟内存管理 | 原理：每个进程有独立虚拟地址空间，页表完成 VA→PA 映射与权限检查。实验实现 Sv39 三级页表与 vma 区间管理，但没有按需分页、swap、文件映射（仅 COW 触及缺页）；真实 OS 还有 page cache、反向映射、页回收、NUMA 等。 |
+| 进程生命周期：`do_fork → copy_mm → dup_mmap → copy_range`、`do_execve/load_icode`、`do_wait`、`do_exit` | 进程创建、程序装载、父进程回收 | 原理：fork 复制地址空间，exec 替换映像，exit 僵尸化，wait 回收。实验的 exec 失败直接 `do_exit`（Linux 会保留旧映像并返回错误），wait 只支持“指定子进程/任意子进程”，没有信号和作业控制。 |
+| 调度与抢占：时钟中断、`need_resched`、`schedule`、`proc_run`、`switch_to` | CPU 调度与上下文切换 | 原理：时钟中断驱动抢占，调度器选下一个进程并切换上下文。实验是简单的时间片轮转（按 `proc_list` 环形扫描）；真实 OS 有 CFS/实时调度、优先级、多核负载均衡等。 |
+| 临界区与引用计数：`local_intr_save/restore`、`mm_lock`、`mm_count`、`page ref` | 并发控制与资源生命周期 | 原理：共享结构需要互斥，引用计数决定共享对象何时释放。实验在单核上用关中断和睡眠锁，真实 OS 需要原子指令、自旋锁、RCU、内存屏障和 SMP TLB shootdown。 |
+| COW：`PTE_COW`、`do_pgfault`、`ref > 1` 复制、`ref == 1` 快路径 | 写时复制与按需分页 | 原理：fork 后父子共享只读页，写入触发缺页再复制，减少 fork 开销。实验只对可写页打 COW，没有 swap/文件页；真实 OS 还要处理 page cache、huge page 以及 Dirty COW 类安全问题。 |
+
+总体差异：本实验是“教学裁剪版”，保留了机制主干（特权级、页表、PCB、生命周期、COW），去掉了性能、安全、持久化和多核复杂度。先理解这条主干，再对照真实内核（Linux）就能把 `task_struct`、`mm_struct`、`vm_area_struct`、`do_fork` 等概念一一映射回去。
+
+#### 2. OS 原理中重要但本实验未覆盖的知识点
+
+1. **文件系统与持久化**：VFS、inode/目录、页缓存回写、日志与崩溃一致性。
+2. **设备驱动与 I/O 子系统**：中断驱动 I/O、DMA、块层调度、字符设备。
+3. **进程间通信与信号**：管道、共享内存、消息队列、`signal` 与信号处理。
+4. **多线程与多核**：SMP、原子操作、自旋锁、内存屏障、RCU、TLB shootdown。
+5. **高级内存管理**：按需分页、swap 换页、`mmap` 文件映射、页回收、反向映射、NUMA、大页。
+6. **高级调度与实时性**：CFS、优先级/实时调度、多核负载均衡。
+7. **安全与隔离**：权限模型、capabilities、ASLR、seccomp、侧信道。
+8. **虚拟化/容器、电源管理、热插拔**等系统级功能。
 
 ### AI 协作开发的经验
 
-[写出你们在与 AI 协作过程中实际收获的经验或者感悟]
+1. **提示词要写“工程约束”，而不是泛泛描述功能。** 本实验使用 `[RELY]/[GUARANTEE]/[SPECIFICATION]` 结构，把字段名（`proc->pgdir`、`lsatp`、`tval`）、失败路径、临界区、返回值约定都写死，显著减少了 AI 套用经典 x86 ucore 命名（`cr3`、`lcr3`、`badvaddr`）或忽略工程差异的问题。
+2. **先让 AI 读工程，再让它写代码。** 同一份“创建进程”逻辑在不同 lab 底本里的字段、接口和陷阱不同，模型记忆容易过时；要求“以仓库真实代码为准、先引用再实现”比直接给功能描述可靠得多。
+3. **用可观察结果闭环，而不是相信“看起来对”。** 每个模块都先定义验收标准（`[Test ...] PASS`、`forktest`、`exit pass.`、`make grade`、`cowtest pass.`），AI 改完必须编译、跑 qemu/grade、看串口日志。我们实际通过实测才发现 `grade.sh` 的 CRLF 在 WSL 下无法执行、GCC16 会把 `divzero` 优化掉等环境问题，从而学会区分“代码 bug”和“环境差异”。
+4. **失败路径和并发细节必须人工重点审查。** AI 很容易写出“成功路径正确、失败路径漏回收”的代码：`do_fork` 的逆序回滚、`dup_mmap` 失败后由 `copy_mm` 统一清理、`copy_range` 中 `page_insert` 失败要 `free_page`、`do_kill`/`do_exit` 的临界区范围，都是提示词里显式约束并经人工复核后才稳定下来。
+5. **小步迭代并保留“问题—策略—结果”记录。** 每个模块按“写提示词 → 生成 → 测试 → 修提示词 → 再生成”的循环推进，并把迭代过程写进报告；这些记录反过来成为下一轮的上下文，减少重复踩坑，也方便答辩时解释为什么这样设计。
+6. **多工具/多模型交叉验证。** 用 Claude Code 做整体实现和代码审查、Codex 做局部修改与报告整理，不同模型对同一段代码的质疑能暴露单模型盲区；最终以编译和测试结果为准，而不是以模型的“自信程度”为准。
+7. **人的职责是架构、约束和验收。** AI 擅长样板代码、查符号、补注释、整理文档；但状态机设计、临界区范围、失败路径、安全边界和测试标准必须由人把关。比如“exec 失败为什么必须 `do_exit` 而不是返回错误”“为什么先切内核页表再释放用户页表”，都需要人给出明确约束，AI 才不会写出想当然的实现。
+8. **认识到 AI 的局限。** AI 可能“自信地”给出看似合理但不满足工程约定的代码（例如删掉未使用的 `share` 参数、把 `exec` 失败当普通错误返回、忘记 `sscratch` 切换），因此提示词约束、代码审查和自动化测试三者缺一不可。
 
 ---
 
