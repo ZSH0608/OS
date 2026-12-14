@@ -1,0 +1,12 @@
+sched class: FIFO_scheduler
+parent forked all, exiting
+job 0 start (len=5) at 0 ms
+job 0 done at 50 ms
+job 1 start (len=3) at 50 ms
+job 1 done at 70 ms
+job 2 start (len=1) at 70 ms
+job 2 done at 80 ms
+job 3 start (len=4) at 90 ms
+job 3 done at 120 ms
+job 4 start (len=2) at 130 ms
+job 4 done at 140 ms

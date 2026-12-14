@@ -87,6 +87,8 @@ void cpu_idle(void) __attribute__((noreturn));
 
 // For lab6, set the process's priority (bigger value will get more CPU time)
 void lab6_set_priority(uint32_t priority);
+// lab6 challenge1：按 pid 设置任意进程的优先级/作业长度（供 SJF 测试在父进程里设置子进程）
+void lab6_set_priority_by_pid(int pid, uint32_t priority);
 
 struct proc_struct *find_proc(int pid);
 int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf);

@@ -56,3 +56,9 @@ lab6_setpriority(uint32_t priority)
 {
     sys_lab6_set_priority(priority);
 }
+
+void
+lab6_setpriority_by_pid(int pid, uint32_t priority)
+{
+    sys_lab6_set_priority_by_pid(pid, priority);
+}

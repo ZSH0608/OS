@@ -1132,3 +1132,15 @@ void lab6_set_priority(uint32_t priority)
     else
         current->lab6_priority = priority;
 }
+
+// lab6 challenge1：按 pid 设置任意进程的优先级/作业长度。
+// 供 SJF 测试在父进程中、子进程尚未被调度时预先设置作业长度，
+// 使 sjf_pick_next 第一次选择时就能按作业长度比较（非抢占 SJF 必须如此）。
+void lab6_set_priority_by_pid(int pid, uint32_t priority)
+{
+    struct proc_struct *proc = find_proc(pid);
+    if (proc != NULL)
+    {
+        proc->lab6_priority = priority;
+    }
+}

@@ -5,6 +5,8 @@
 
 extern struct sched_class default_sched_class;
 extern struct sched_class stride_sched_class;
+extern struct sched_class fifo_sched_class; // lab6 challenge1
+extern struct sched_class sjf_sched_class;  // lab6 challenge1
 
 #endif /* !__KERN_SCHEDULE_SCHED_RR_H__ */
 

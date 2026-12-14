@@ -54,12 +54,23 @@ void sched_init(void)
 
     /* ==================== 开始改代码 ==================== */
     /*
-     * 功能模块二验证时使用 default_sched_class（RR）；
-     * 功能模块三完成后切换为 stride_sched_class。
-     * 单元测试会分别直接调用两个 sched_class，与这里的选择无关。
+     * 调度算法选择（编译时切换，challenge1 扩展）：
+     * 通过 Makefile 的 DEFS 定义 USE_SCHED_* 宏选择要运行的调度类，重新 make 即可。
+     *   USE_SCHED_RR     -> default_sched_class（功能模块二：RR）
+     *   USE_SCHED_STRIDE -> stride_sched_class（功能模块三：Stride，默认）
+     *   USE_SCHED_FIFO   -> fifo_sched_class（challenge1：FIFO）
+     *   USE_SCHED_SJF    -> sjf_sched_class（challenge1：SJF）
+     * 注入单元测试会分别直接调用各 sched_class 的接口，与这里的选择无关。
      */
-    // sched_class = &default_sched_class;
+#if defined(USE_SCHED_FIFO)
+    sched_class = &fifo_sched_class;
+#elif defined(USE_SCHED_SJF)
+    sched_class = &sjf_sched_class;
+#elif defined(USE_SCHED_RR)
+    sched_class = &default_sched_class;
+#else
     sched_class = &stride_sched_class;
+#endif
     /* ==================== 改代码结束 ==================== */
 
     rq = &__rq;
