@@ -82,16 +82,17 @@ void kernel_thread_entry(void);
 void forkrets(struct trapframe *tf);
 void switch_to(struct context *from, struct context *to);
 
-//lab4 请补充你在lab4中的代码 2413157
-
-//lab5 function2 2413157 update alloc_proc
+//lab6 function1-1 YOUR CODE update alloc_proc
+// 迁入 lab4/lab5 的 alloc_proc，并初始化 lab6 调度字段
 /* ==================== 开始改代码 ==================== */
 /*
  * alloc_proc - 分配一个 proc_struct 并把所有字段置为安全初值
  * lab4 字段：状态为 PROC_UNINIT、pid=-1（尚未分配）、上下文清零、
  *   pgdir 指向内核页表物理地址 boot_pgdir_pa（内核线程共用内核页表）等；
  * lab5 新增字段：exit_code=0、wait_state=0（未在等待），
- *   进程关系指针 cptr/yptr/optr 全部置 NULL。
+ *   进程关系指针 cptr/yptr/optr 全部置 NULL；
+ * lab6 调度字段：rq 为空，run_link / lab6_run_pool 初始化为空节点，
+ *   time_slice、lab6_stride、lab6_priority 置 0。
  */
 static struct proc_struct *
 alloc_proc(void)
@@ -116,6 +117,14 @@ alloc_proc(void)
         proc->exit_code = 0;
         proc->wait_state = 0;
         proc->cptr = proc->yptr = proc->optr = NULL;
+
+        // lab6 调度字段：刚创建的进程不在任何运行队列中
+        proc->rq = NULL;                        // 尚未挂到 run queue
+        list_init(&(proc->run_link));           // RR 链表节点置为空
+        skew_heap_init(&(proc->lab6_run_pool)); // Stride 斜堆节点置空
+        proc->time_slice = 0;                   // 时间片由调度类入队时填写
+        proc->lab6_stride = 0;                  // 当前 stride
+        proc->lab6_priority = 0;                // 0 表示用户还没设置优先级
     }
     return proc;
 }
@@ -1114,5 +1123,12 @@ void cpu_idle(void)
 }
 /* ==================== 改代码结束 ==================== */
 
-
-
+// For lab6, set the process's priority (bigger value will get more CPU time)
+void lab6_set_priority(uint32_t priority)
+{
+    cprintf("set priority to %d\n", priority);
+    if (priority == 0)
+        current->lab6_priority = 1;
+    else
+        current->lab6_priority = priority;
+}

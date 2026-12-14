@@ -46,9 +46,13 @@ print_pgdir(void) {
     sys_pgdir();
 }
 
-//getcow - 返回内核累计的 COW 缺页次数（lab5 challenge 测试用）
-int
-getcow(void) {
-    return sys_getcow();
+unsigned int
+gettime_msec(void) {
+    return (unsigned int)sys_gettime();
 }
 
+void
+lab6_setpriority(uint32_t priority)
+{
+    sys_lab6_set_priority(priority);
+}

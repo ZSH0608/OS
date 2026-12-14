@@ -4,11 +4,11 @@
 #include <trap.h>
 #include <stdio.h>
 #include <pmm.h>
-#include <vmm.h>
 #include <assert.h>
+#include <clock.h>
 #include <error.h>
 
-//lab5 function1 2413157
+//lab5 请补充你在lab5中的代码
 /* ==================== 开始改代码 ==================== */
 /*
  * 各 sys_* 函数：把统一的参数数组 arg[]（依次来自 a1~a5）翻译成具体的内核语义，
@@ -92,15 +92,18 @@ sys_pgdir(uint64_t arg[])
     print_pgdir();
     return 0;
 }
-
-/* SYS_getcow：返回内核累计的 COW 缺页次数（lab5 challenge 测试用） */
-static int
-sys_getcow(uint64_t arg[])
-{
-    return (int)pgfault_num;
-}
 /* ==================== 改代码结束 ==================== */
 
+
+
+static int sys_gettime(uint64_t arg[]){
+    return (int)ticks*10;
+}
+static int sys_lab6_set_priority(uint64_t arg[]){
+    uint64_t priority = (uint64_t)arg[0];
+    lab6_set_priority(priority);
+    return 0;
+}
 static int (*syscalls[])(uint64_t arg[]) = {
     [SYS_exit]              sys_exit,
     [SYS_fork]              sys_fork,
@@ -111,7 +114,8 @@ static int (*syscalls[])(uint64_t arg[]) = {
     [SYS_getpid]            sys_getpid,
     [SYS_putc]              sys_putc,
     [SYS_pgdir]             sys_pgdir,
-    [SYS_getcow]            sys_getcow,
+    [SYS_gettime]           sys_gettime,
+    [SYS_lab6_set_priority]  sys_lab6_set_priority,
 };
 
 #define NUM_SYSCALLS        ((sizeof(syscalls)) / (sizeof(syscalls[0])))
@@ -147,3 +151,6 @@ syscall(void)
     tf->gpr.a0 = -E_INVAL;
 }
 /* ==================== 改代码结束 ==================== */
+
+
+

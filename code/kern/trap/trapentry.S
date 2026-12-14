@@ -67,7 +67,7 @@ _save_context:
 
     .macro RESTORE_ALL
 
-    #lab3：填写你在lab3中实现的代码，并进行修改补充 2413157
+    #lab5:填写你在lab5中实现的代码
     /* ==================== 开始改代码 ==================== */
     /*
      * 用户态/内核态双向版本的 RESTORE_ALL：
@@ -134,7 +134,7 @@ _restore_context:
 __alltraps:
     SAVE_ALL
 
-    #lab3:填写你在lab3中实现的代码 2413157
+    #lab3:填写你在lab3中完成的代码
     /* ==================== 开始改代码 ==================== */
     # 把 trapframe 指针（即当前 sp）作为参数 a0 交给 C 函数 trap()
     move  a0, sp

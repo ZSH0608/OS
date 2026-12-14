@@ -2,7 +2,72 @@
 #include <sync.h>
 #include <proc.h>
 #include <sched.h>
+#include <stdio.h>
 #include <assert.h>
+#include <default_sched.h>
+
+// the list of timer
+static list_entry_t timer_list;
+
+static struct sched_class *sched_class;
+
+static struct run_queue *rq;
+
+static inline void
+sched_class_enqueue(struct proc_struct *proc)
+{
+    if (proc != idleproc)
+    {
+        sched_class->enqueue(rq, proc);
+    }
+}
+
+static inline void
+sched_class_dequeue(struct proc_struct *proc)
+{
+    sched_class->dequeue(rq, proc);
+}
+
+static inline struct proc_struct *
+sched_class_pick_next(void)
+{
+    return sched_class->pick_next(rq);
+}
+
+void sched_class_proc_tick(struct proc_struct *proc)
+{
+    if (proc != idleproc)
+    {
+        sched_class->proc_tick(rq, proc);
+    }
+    else
+    {
+        proc->need_resched = 1;
+    }
+}
+
+static struct run_queue __rq;
+
+void sched_init(void)
+{
+    list_init(&timer_list);
+
+    /* ==================== 开始改代码 ==================== */
+    /*
+     * 功能模块二验证时使用 default_sched_class（RR）；
+     * 功能模块三完成后切换为 stride_sched_class。
+     * 单元测试会分别直接调用两个 sched_class，与这里的选择无关。
+     */
+    // sched_class = &default_sched_class;
+    sched_class = &stride_sched_class;
+    /* ==================== 改代码结束 ==================== */
+
+    rq = &__rq;
+    rq->max_time_slice = MAX_TIME_SLICE;
+    sched_class->init(rq);
+
+    cprintf("sched class: %s\n", sched_class->name);
+}
 
 void wakeup_proc(struct proc_struct *proc)
 {
@@ -14,6 +79,10 @@ void wakeup_proc(struct proc_struct *proc)
         {
             proc->state = PROC_RUNNABLE;
             proc->wait_state = 0;
+            if (proc != current)
+            {
+                sched_class_enqueue(proc);
+            }
         }
         else
         {
@@ -23,43 +92,36 @@ void wakeup_proc(struct proc_struct *proc)
     local_intr_restore(intr_flag);
 }
 
-//lab4 请补充你在lab4中的代码 2413157
+//lab4 请补充你在lab4中的代码
 /* ==================== 开始改代码 ==================== */
 /*
- * schedule - 简单的时间片轮转（FIFO）调度器
- * 在关中断临界区内依次完成：
- *  1. 清除 current->need_resched，表示本次调度请求已被处理；
- *  2. 从 current 的下一个进程开始（current 为 idleproc 时从链表头开始，
- *     因为 idleproc 不在 proc_list 中）环形扫描 proc_list，
- *     找到第一个 PROC_RUNNABLE 的进程；
- *  3. 一圈都找不到则退回 idleproc；
- *  4. 选中者 runs++，若不是 current 则调用 proc_run 完成切换。
- * wakeup_proc 已由 lab5 框架给出（同时清 wait_state），这里不再重复实现。
+ * schedule - 进程调度入口
+ * 关中断后的步骤与 lab4/lab5 相同：清掉本次调度请求、选出下一个可运行进程、
+ * runs++，若不是当前进程则 proc_run 切换。
+ * 选进程不再扫描 proc_list，而是走本文件已有的 sched_class_*：
+ *  1. current->need_resched 清零，表示这次请求已经处理；
+ *  2. 若 current 仍是 PROC_RUNNABLE，用 sched_class_enqueue 放回运行队列
+ *     （辅助函数会跳过 idleproc）；
+ *  3. sched_class_pick_next 选出下一个进程，并用 sched_class_dequeue 移出队列；
+ *  4. 队列为空则退回 idleproc；
+ *  5. 选中者 runs++，不是 current 时调用 proc_run。
  */
 void schedule(void)
 {
     bool intr_flag;
-    list_entry_t *le, *last;
-    struct proc_struct *next = NULL;
+    struct proc_struct *next;
     local_intr_save(intr_flag);
     {
         current->need_resched = 0;
-        // 扫描起点：idleproc 不在链表中，从表头开始；否则从自身开始
-        last = (current == idleproc) ? &proc_list : &(current->list_link);
-        le = last;
-        do
+        if (current->state == PROC_RUNNABLE)
         {
-            if ((le = list_next(le)) != &proc_list)
-            {
-                next = le2proc(le, list_link);
-                if (next->state == PROC_RUNNABLE)
-                {
-                    break;
-                }
-            }
-        } while (le != last);
-        // 没有可运行进程（或扫到的不可运行），回退到 idleproc
-        if (next == NULL || next->state != PROC_RUNNABLE)
+            sched_class_enqueue(current);
+        }
+        if ((next = sched_class_pick_next()) != NULL)
+        {
+            sched_class_dequeue(next);
+        }
+        if (next == NULL)
         {
             next = idleproc;
         }

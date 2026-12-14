@@ -15,6 +15,7 @@
 #include <sched.h>
 #include <sync.h>
 #include <sbi.h>
+#include <proc.h>
 
 #define TICK_NUM 100
 
@@ -49,7 +50,6 @@ bool trap_in_kernel(struct trapframe *tf)
 void print_trapframe(struct trapframe *tf)
 {
     cprintf("trapframe at %p\n", tf);
-    // cprintf("trapframe at 0x%x\n", tf);
     print_regs(&tf->gpr);
     cprintf("  status   0x%08x\n", tf->status);
     cprintf("  epc      0x%08x\n", tf->epc);
@@ -95,14 +95,14 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab3 请补充你在lab3中的代码 2413157
+//lab6 function1-2 YOUR CODE update interrupt_handler
 /* ==================== 开始改代码 ==================== */
 /*
  * interrupt_handler - 处理中断（scause 最高位为 1）
- * 去掉最高位得到中断号；本实验真正需要处理的只有 S 态时钟中断：
- *   重新设置下一次时钟事件，并每 TICK_NUM 次时钟中断给当前进程置
- *   need_resched，由 trap() 在返回用户态前调用 schedule() 完成抢占。
- * 注意：lab5 不再调用 print_ticks()，否则 DEBUG_GRADE 下会提前 panic 结束测试。
+ * Lab6 更新点：IRQ_S_TIMER 不再在中断里写死“每 100 次置 need_resched”，
+ * 而是把每一个时钟节拍交给 sched_class_proc_tick(current)，由当前调度类
+ * （RR 或 Stride）自行更新 time_slice / need_resched。
+ * 其他中断分支保持 lab3/lab5 语义不变。
  */
 void interrupt_handler(struct trapframe *tf)
 {
@@ -125,12 +125,14 @@ void interrupt_handler(struct trapframe *tf)
         cprintf("User timer interrupt\n");
         break;
     case IRQ_S_TIMER:
-        // 设置下一次时钟中断（sbi_set_timer 同时清除 STIP）
+        // 重新设置下一次时钟事件，保证时钟中断可持续触发
         clock_set_next_event();
-        // 时间片用完：请求重新调度
-        if (++ticks % TICK_NUM == 0 && current != NULL)
+        // 更新全局时钟计数（sys_gettime / 测试依赖）
+        ticks++;
+        // 有当前进程时，把节拍交给统一调度框架，不在此写死 RR/Stride
+        if (current != NULL)
         {
-            current->need_resched = 1;
+            sched_class_proc_tick(current);
         }
         break;
     case IRQ_H_TIMER:
@@ -158,7 +160,6 @@ void interrupt_handler(struct trapframe *tf)
 }
 /* ==================== 改代码结束 ==================== */
 
-//lab5 function1 2413157 update exception_handler
 /* ==================== 开始改代码 ==================== */
 void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
 
@@ -167,7 +168,8 @@ void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
  *  - 来自用户态：说明用户程序访问了非法地址/执行了非法指令，
  *    打印原因后以 -E_KILLED 结束该进程，内核与其它进程继续运行；
  *  - 来自内核态：内核自身出错，打印现场后 panic。
- * （lab5 尚未实现缺页处理 do_pgfault，所以所有页异常都按非法访问处理。）
+ * 页异常交给 do_pgfault：合法 vma 里尚未映射的页按需分配并清零；
+ * lab6 头文件没有 PTE_COW，不做写时复制，处理失败则按非法访问杀死进程。
  */
 static void fatal_fault(struct trapframe *tf, const char *msg)
 {
@@ -268,6 +270,7 @@ void exception_handler(struct trapframe *tf)
     }
 }
 /* ==================== 改代码结束 ==================== */
+
 
 
 static inline void trap_dispatch(struct trapframe *tf)

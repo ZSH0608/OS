@@ -243,9 +243,8 @@ pte_t *get_pte(pde_t *pgdir, uintptr_t la, bool create)
         uintptr_t pa = page2pa(page);
         memset(KADDR(pa), 0, PGSIZE);
         /* ==================== 开始改代码 ==================== */
-        /* 2413157 环境兼容：RISC-V 规范要求非叶页表项的 U/R/W/X/A/D 必须为 0，
-         * 新版 QEMU 会严格检查，带 PTE_U 的中间项会导致页表行走失败（缺页），
-         * 因此中间级页表项只设置 V 位 */
+        /* 非叶页表项的 U/R/W/X/A/D 必须为 0。带 PTE_U 的中间项会让新版 QEMU
+         * 拒绝这次页表行走，用户态访问直接变成缺页，因此这里只置 V 位。 */
         *pdep1 = pte_create(page2ppn(page), PTE_V);
         /* ==================== 改代码结束 ==================== */
     }
@@ -262,7 +261,7 @@ pte_t *get_pte(pde_t *pgdir, uintptr_t la, bool create)
         uintptr_t pa = page2pa(page);
         memset(KADDR(pa), 0, PGSIZE);
         /* ==================== 开始改代码 ==================== */
-        /* 2413157 环境兼容：同上，非叶页表项只设置 V 位 */
+        /* 同上：第 0 级页目录也是非叶项，只设置 V 位。 */
         *pdep0 = pte_create(page2ppn(page), PTE_V);
         /* ==================== 改代码结束 ==================== */
     }
@@ -290,15 +289,17 @@ struct Page *get_page(pde_t *pgdir, uintptr_t la, pte_t **ptep_store)
 static inline void page_remove_pte(pde_t *pgdir, uintptr_t la, pte_t *ptep)
 {
     if (*ptep & PTE_V)
-    {
-        struct Page *page = pte2page(*ptep);
-        page_ref_dec(page);
-        if (page_ref(page) == 0)
-        {
+    { //(1) check if this page table entry is
+        struct Page *page =
+            pte2page(*ptep); //(2) find corresponding page to pte
+        page_ref_dec(page);  //(3) decrease page reference
+        if (page_ref(page) ==
+            0)
+        { //(4) and free this page when page reference reachs 0
             free_page(page);
         }
-        *ptep = 0;
-        tlb_invalidate(pgdir, la);
+        *ptep = 0;                 //(5) clear second page table entry
+        tlb_invalidate(pgdir, la); //(6) flush tlb
     }
 }
 
@@ -384,88 +385,6 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
     } while (d1start != 0 && d1start < end);
 }
 
-
-//lab5 function3 2412888
-/* ==================== 开始改代码 ==================== */
-/*
- * copy_range - 把进程 A 页表 from 中 [start, end) 范围内的用户页复制到进程 B 的页表 to
- * 调用链：do_fork -> copy_mm -> dup_mmap -> copy_range
- *  - 以页为单位遍历；若 A 的某个二级页表都不存在，直接跳到下一个 PTSIZE 边界；
- *  - share=false：为 B 分配新物理页，整页 memcpy 内容，再按 A 的用户权限映射到 B；
- *  - share=true （COW 写时复制，lab5 challenge）：
- *      可写页 -> 父、子双方 PTE 都去掉 PTE_W 并加 PTE_COW，共享同一物理页；
- *      只读页 -> 直接共享同一物理页（不加 COW，永远不触发写缺页）。
- *    真正的页复制推迟到任一方首次写入，由缺页处理 do_pgfault 完成。
- */
-int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end,
-               bool share)
-{
-    assert(start % PGSIZE == 0 && end % PGSIZE == 0);
-    assert(USER_ACCESS(start, end));
-    do
-    {
-        // 在 A 的页表中查找 start 对应的 PTE（不创建）
-        pte_t *ptep = get_pte(from, start, 0), *nptep;
-        if (ptep == NULL)
-        {
-            // 整个页表缺失，跳到下一个页表覆盖的区间
-            start = ROUNDDOWN(start + PTSIZE, PTSIZE);
-            continue;
-        }
-        if (*ptep & PTE_V)
-        {
-            uint32_t perm = (*ptep & PTE_USER);  // 继承 A 的用户权限位（含 PTE_V）
-            struct Page *page = pte2page(*ptep); // A 中的物理页
-            assert(page != NULL);
-
-            if (share)
-            {
-                // COW：父子共享同一物理页。可写页去写权限 + 打 COW 标记，
-                // 只读页保持只读直接共享（不加 COW，避免写只读页被误当成 COW）。
-                if (perm & PTE_W)
-                {
-                    perm = (perm & ~PTE_W) | PTE_COW;
-                    // 父进程 PTE 必须同步去写，否则父进程写不会触发缺页复制
-                    *ptep = pte_create(page2ppn(page), PTE_V | perm);
-                    tlb_invalidate(from, start);
-                }
-                // 子进程映射到同一物理页（page_insert 内部使 page->ref +1）
-                if (page_insert(to, page, start, perm) != 0)
-                {
-                    return -E_NO_MEM;
-                }
-            }
-            else
-            {
-                // 直接复制：为 B 分配新物理页并整页复制
-                pte_t *nptep;
-                if ((nptep = get_pte(to, start, 1)) == NULL)
-                {
-                    return -E_NO_MEM;
-                }
-                struct Page *npage = alloc_page(); // 为 B 新分配的物理页
-                if (npage == NULL)
-                {
-                    return -E_NO_MEM;
-                }
-                int ret = 0;
-                // 通过内核虚拟地址访问两块物理页，整页复制内容
-                memcpy(page2kva(npage), page2kva(page), PGSIZE);
-                // 在 B 中建立 start -> npage 的映射
-                ret = page_insert(to, npage, start, perm);
-                if (ret != 0)
-                {
-                    free_page(npage);
-                    return ret;
-                }
-            }
-        }
-        start += PGSIZE;
-    } while (start != 0 && start < end);
-    return 0;
-}
-/* ==================== 改代码结束 ==================== */
-
 //lab4 请补充你在lab4中的代码 2413157
 /* ==================== 开始改代码 ==================== */
 /*
@@ -519,6 +438,68 @@ int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm)
     return 0;
 }
 /* ==================== 改代码结束 ==================== */
+
+//lab5 function3 2412888
+/* ==================== 开始改代码 ==================== */
+/*
+ * copy_range - 把进程 A 页表 from 中 [start, end) 范围内的用户页复制到进程 B 的页表 to
+ * 调用链：do_fork -> copy_mm -> dup_mmap -> copy_range
+ *  - 以页为单位遍历；若 A 的某个二级页表都不存在，直接跳到下一个 PTSIZE 边界；
+ *  - 对 A 中每个有效 PTE：为 B 分配新物理页，整页 memcpy 内容，
+ *    再用与 A 相同的用户权限位把新页映射到 B 的同一虚拟地址；
+ *  - share 参数保留给接口；lab6 头文件没有 PTE_COW，这里始终整页复制，不共享物理页。
+ */
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end,
+               bool share)
+{
+    assert(start % PGSIZE == 0 && end % PGSIZE == 0);
+    assert(USER_ACCESS(start, end));
+    (void)share; // 不使用写时复制，参数仅为满足 copy_range 的声明
+    do
+    {
+        // 在 A 的页表中查找 start 对应的 PTE（不创建）
+        pte_t *ptep = get_pte(from, start, 0), *nptep;
+        if (ptep == NULL)
+        {
+            // 整个页表缺失，跳到下一个页表覆盖的区间
+            start = ROUNDDOWN(start + PTSIZE, PTSIZE);
+            continue;
+        }
+        if (*ptep & PTE_V)
+        {
+            // 在 B 的页表中取得（必要时创建）对应 PTE
+            if ((nptep = get_pte(to, start, 1)) == NULL)
+            {
+                return -E_NO_MEM;
+            }
+            uint32_t perm = (*ptep & PTE_USER); // 继承 A 的用户权限位
+            struct Page *page = pte2page(*ptep); // A 中的物理页
+            struct Page *npage = alloc_page();   // 为 B 新分配的物理页
+            assert(page != NULL);
+            if (npage == NULL)
+            {
+                return -E_NO_MEM;
+            }
+            int ret = 0;
+            // (1)(2) 通过内核虚拟地址访问两块物理页
+            void *src_kvaddr = page2kva(page);
+            void *dst_kvaddr = page2kva(npage);
+            // (3) 整页复制内容
+            memcpy(dst_kvaddr, src_kvaddr, PGSIZE);
+            // (4) 在 B 中建立 start -> npage 的映射
+            ret = page_insert(to, npage, start, perm);
+            if (ret != 0)
+            {
+                free_page(npage);
+                return ret;
+            }
+        }
+        start += PGSIZE;
+    } while (start != 0 && start < end);
+    return 0;
+}
+/* ==================== 改代码结束 ==================== */
+
 
 
 // invalidate a TLB entry, but only if the page tables being
@@ -591,7 +572,7 @@ static void check_pgdir(void)
     assert(*ptep & PTE_U);
     assert(*ptep & PTE_W);
     /* ==================== 开始改代码 ==================== */
-    /* 2413157 环境兼容：非叶页表项不再携带 PTE_U，改为检查它确实是指向下一级的非叶项 */
+    /* 非叶页表项不再带 PTE_U，检查它只是指向下一级的有效目录项。 */
     assert((boot_pgdir_va[0] & PTE_V) && !(boot_pgdir_va[0] & (PTE_R | PTE_W | PTE_X | PTE_U)));
     /* ==================== 改代码结束 ==================== */
     assert(page_ref(p2) == 1);

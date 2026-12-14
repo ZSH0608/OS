@@ -90,7 +90,7 @@ static void *__slob_get_free_pages(gfp_t gfp, int order)
 static inline void __slob_free_pages(unsigned long kva, int order)
 {
 	/* ==================== 开始改代码 ==================== */
-	/* 2413157 框架兼容：kva2page 形参为 void*，新版 GCC 把整数转指针视为错误，补显式转换 */
+	/* kva2page 的参数是 void *。新版 GCC 把整数直接传给指针形参当成错误，这里显式转换。 */
 	free_pages(kva2page((void *)kva), 1 << order);
 	/* ==================== 改代码结束 ==================== */
 }

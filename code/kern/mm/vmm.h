@@ -52,7 +52,10 @@ int mm_map(struct mm_struct *mm, uintptr_t addr, size_t len, uint32_t vm_flags,
            struct vma_struct **vma_store);
 int mm_unmap(struct mm_struct *mm, uintptr_t addr, size_t len);
 int dup_mmap(struct mm_struct *to, struct mm_struct *from);
+/* ==================== 开始改代码 ==================== */
+/* 按需缺页：addr 为出错虚拟地址，write 为 1 表示写缺页。不做 COW。 */
 int do_pgfault(struct mm_struct *mm, uintptr_t addr, bool write);
+/* ==================== 改代码结束 ==================== */
 void exit_mmap(struct mm_struct *mm);
 uintptr_t get_unmapped_area(struct mm_struct *mm, size_t len);
 int mm_brk(struct mm_struct *mm, uintptr_t addr, size_t len);
