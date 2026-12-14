@@ -1,0 +1,205 @@
+
+OpenSBI v1.8
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : riscv-virtio,qemu
+Platform Features           : medeleg
+Platform HART Count         : 1
+Platform HART Protection    : pmp
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : syscon-reboot
+Platform Shutdown Device    : syscon-poweroff
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 321 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 65 KB
+Firmware Heap Offset        : 0x47000
+Firmware Heap Size          : 37 KB (total), 0 KB (reserved), 12 KB (used), 23 KB (free)
+Firmware Scratch Size       : 4096 B (total), 1464 B (used), 2632 B (free)
+Runtime SBI Version         : 3.0
+Standard SBI Extensions     : ipi,pmu,srst,sse,hsm,rfnc,fwft,time,base,legacy,dbcn,dbtr
+Experimental SBI Extensions : none
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*
+Domain0 Region00            : 0x0000000080040000-0x000000008005ffff M: (F,R,W) S/U: ()
+Domain0 Region01            : 0x0000000080000000-0x000000008003ffff M: (F,R,X) S/U: ()
+Domain0 Region02            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region03            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region04            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region05            : 0x000000000c400000-0x000000000c5fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x000000000c000000-0x000000000c3fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region07            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x0000000087e00000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.12
+Boot HART Base ISA          : rv64imafdch
+Boot HART ISA Extensions    : sstc,zicntr,zihpm,zicboz,zicbom,sdtrig,svadu
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 16 (0x0007fff8)
+Boot HART Debug Triggers    : 2 triggers
+Boot HART MIDELEG           : 0x0000000000001666
+Boot HART MEDELEG           : 0x0000000000f4b509
+(THU.CST) os is loading ...
+
+Special kernel symbols:
+  entry  0xc020005a (virtual)
+  etext  0xc0206f08 (virtual)
+  edata  0xc02cd190 (virtual)
+  end    0xc02d17c8 (virtual)
+Kernel executable memory footprint: 838KB
+DTB Init
+HartID: 0
+DTB Address: 0x87e00000
+Physical Memory from DTB:
+  Base: 0x0000000080000000
+  Size: 0x0000000008000000 (128 MB)
+  End:  0x0000000087ffffff
+DTB init completed
+memory management: default_pmm_manager
+physcial memory map:
+  memory: 0x0000000008000000, [0x0000000080000000, 0x0000000087ffffff].
+check_alloc_page() succeeded!
+check_pgdir() succeeded!
+check_boot_pgdir() succeeded!
+use SLOB allocator
+kmalloc_init() succeeded!
+check_vma_struct() succeeded!
+check_vmm() succeeded.
+sched class: stride_scheduler
+++ setup timer interrupts
+I am No.4 philosopher_sema
+Iter 1, No.4 philosopher_sema is thinking
+I am No.3 philosopher_sema
+Iter 1, No.3 philosopher_sema is thinking
+I am No.2 philosopher_sema
+Iter 1, No.2 philosopher_sema is thinking
+I am No.1 philosopher_sema
+Iter 1, No.1 philosopher_sema is thinking
+I am No.0 philosopher_sema
+Iter 1, No.0 philosopher_sema is thinking
+Iter 1, No.0 philosopher_sema is eating
+Iter 1, No.2 philosopher_sema is eating
+Iter 2, No.2 philosopher_sema is thinking
+Iter 1, No.3 philosopher_sema is eating
+Iter 2, No.0 philosopher_sema is thinking
+Iter 1, No.1 philosopher_sema is eating
+Iter 2, No.1 philosopher_sema is thinking
+Iter 2, No.0 philosopher_sema is eating
+Iter 2, No.3 philosopher_sema is thinking
+Iter 2, No.2 philosopher_sema is eating
+Iter 3, No.2 philosopher_sema is thinking
+Iter 2, No.3 philosopher_sema is eating
+Iter 3, No.0 philosopher_sema is thinking
+Iter 2, No.1 philosopher_sema is eating
+Iter 3, No.1 philosopher_sema is thinking
+Iter 3, No.0 philosopher_sema is eating
+Iter 3, No.3 philosopher_sema is thinking
+Iter 3, No.2 philosopher_sema is eating
+Iter 4, No.2 philosopher_sema is thinking
+Iter 3, No.3 philosopher_sema is eating
+Iter 4, No.0 philosopher_sema is thinking
+Iter 3, No.1 philosopher_sema is eating
+Iter 4, No.1 philosopher_sema is thinking
+Iter 4, No.0 philosopher_sema is eating
+Iter 4, No.3 philosopher_sema is thinking
+Iter 4, No.2 philosopher_sema is eating
+No.2 philosopher_sema quit
+Iter 4, No.3 philosopher_sema is eating
+No.0 philosopher_sema quit
+Iter 4, No.1 philosopher_sema is eating
+No.1 philosopher_sema quit
+No.3 philosopher_sema quit
+Iter 1, No.4 philosopher_sema is eating
+Iter 2, No.4 philosopher_sema is thinking
+Iter 2, No.4 philosopher_sema is eating
+Iter 3, No.4 philosopher_sema is thinking
+Iter 3, No.4 philosopher_sema is eating
+Iter 4, No.4 philosopher_sema is thinking
+Iter 4, No.4 philosopher_sema is eating
+No.4 philosopher_sema quit
+I am No.4 philosopher_condvar
+Iter 1, No.4 philosopher_condvar is thinking
+I am No.3 philosopher_condvar
+Iter 1, No.3 philosopher_condvar is thinking
+I am No.2 philosopher_condvar
+Iter 1, No.2 philosopher_condvar is thinking
+I am No.1 philosopher_condvar
+Iter 1, No.1 philosopher_condvar is thinking
+I am No.0 philosopher_condvar
+Iter 1, No.0 philosopher_condvar is thinking
+Iter 1, No.0 philosopher_condvar is eating
+Iter 1, No.2 philosopher_condvar is eating
+Iter 1, No.3 philosopher_condvar is eating
+Iter 2, No.2 philosopher_condvar is thinking
+Iter 1, No.1 philosopher_condvar is eating
+Iter 2, No.0 philosopher_condvar is thinking
+Iter 2, No.0 philosopher_condvar is eating
+Iter 2, No.1 philosopher_condvar is thinking
+Iter 2, No.3 philosopher_condvar is thinking
+Iter 2, No.2 philosopher_condvar is eating
+Iter 1, No.4 philosopher_condvar is eating
+Iter 3, No.0 philosopher_condvar is thinking
+Iter 3, No.2 philosopher_condvar is thinking
+Iter 2, No.1 philosopher_condvar is eating
+Iter 3, No.2 philosopher_condvar is eating
+Iter 3, No.1 philosopher_condvar is thinking
+Iter 3, No.0 philosopher_condvar is eating
+Iter 2, No.4 philosopher_condvar is thinking
+Iter 2, No.4 philosopher_condvar is eating
+Iter 4, No.0 philosopher_condvar is thinking
+Iter 3, No.1 philosopher_condvar is eating
+Iter 4, No.2 philosopher_condvar is thinking
+Iter 4, No.2 philosopher_condvar is eating
+Iter 4, No.1 philosopher_condvar is thinking
+Iter 3, No.4 philosopher_condvar is thinking
+Iter 4, No.0 philosopher_condvar is eating
+Iter 2, No.3 philosopher_condvar is eating
+No.2 philosopher_condvar quit
+Iter 4, No.1 philosopher_condvar is eating
+No.0 philosopher_condvar quit
+No.1 philosopher_condvar quit
+Iter 3, No.4 philosopher_condvar is eating
+Iter 3, No.3 philosopher_condvar is thinking
+Iter 3, No.3 philosopher_condvar is eating
+Iter 4, No.4 philosopher_condvar is thinking
+Iter 4, No.3 philosopher_condvar is thinking
+Iter 4, No.4 philosopher_condvar is eating
+Iter 4, No.3 philosopher_condvar is eating
+No.4 philosopher_condvar quit
+No.3 philosopher_condvar quit
+kernel_execve: pid = 12, name = "exit".
+Breakpoint
+I am the parent. Forking the child...
+I am parent, fork a child pid 13
+I am the parent, waiting now..
+I am the child.
+waitpid 13 ok.
+exit pass.
+all user-mode processes have quit.
+init check memory pass.
+kernel panic at kern/process/proc.c:550:
+    initproc exit.
+

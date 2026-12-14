@@ -1,0 +1,16 @@
+# macOS
+.DS_Store
+
+# 编译产物
+code/bin/
+code/obj/
+*.o
+*.d
+*.out
+
+# 调试与打包临时文件
+.gdb.in
+.qemu.out
+*.tar.gz
+cscope.*
+tags
