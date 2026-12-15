@@ -2,6 +2,7 @@
 #include <kmalloc.h>
 #include <string.h>
 #include <sync.h>
+#include <rcu.h>
 #include <pmm.h>
 #include <error.h>
 #include <sched.h>
@@ -116,6 +117,8 @@ alloc_proc(void)
         // lab5 新增：退出码、等待状态、进程家族关系
         proc->exit_code = 0;
         proc->wait_state = 0;
+        proc->waiting_on = NULL;
+        proc->sync_holds = proc->rcu_depth = proc->rcu_epoch = 0;
         proc->cptr = proc->yptr = proc->optr = NULL;
 
         // lab6 调度字段：刚创建的进程不在任何运行队列中
@@ -541,6 +544,7 @@ bad_fork_cleanup_proc:
  */
 int do_exit(int error_code)
 {
+    assert(current->sync_holds == 0 && current->rcu_depth == 0);
     if (current == idleproc)
     {
         panic("idleproc exit.\n");
@@ -1084,6 +1088,7 @@ void proc_init(void)
 {
     int i;
 
+    rcu_init();
     list_init(&proc_list);
     for (i = 0; i < HASH_LIST_SIZE; i++)
     {

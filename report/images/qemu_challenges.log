@@ -1,0 +1,49 @@
+normal PASS
+[sync] contention and handoff PASS
+[rcu] new reader sees v2
+[rcu] old reader still sees v1, writer blocked
+[rcu] reclaimed v1
+[rcu] nested reads, grace period and cleanup PASS
+kernel_execve: pid = 16, name = "exit".
+Breakpoint
+I am the parent. Forking the child...
+I am parent, fork a child pid 17
+I am the parent, waiting now..
+I am the child.
+waitpid 17 ok.
+exit pass.
+all user-mode processes have quit.
+init check memory pass.
+TEST_DEADLOCK PASS
+[sync] deadlock: circular wait
+  pid=1 waits for B held by pid=12
+  pid=12 waits for A held by pid=1
+Welcome to the kernel debug monitor!!
+Type 'help' for a list of commands.
+K> help
+help - Display this list of commands.
+kerninfo - Display information about the kernel.
+backtrace - Print backtrace of stack frame.
+K>
+TEST_RECURSION PASS
+[sync] recursive lock: A, pid=1, owner=1
+Welcome to the kernel debug monitor!!
+Type 'help' for a list of commands.
+K> help
+help - Display this list of commands.
+kerninfo - Display information about the kernel.
+backtrace - Print backtrace of stack frame.
+K>
+TEST_CS_OVERLAP PASS
+[sync] critical section overlap: shared, pid=12, owner=1
+Welcome to the kernel debug monitor!!
+Type 'help' for a list of commands.
+K> help
+help - Display this list of commands.
+kerninfo - Display information about the kernel.
+backtrace - Print backtrace of stack frame.
+K>
+Running Lab7 tests...
+  - condition variable: PASS (50/50)
+  - philosopher monitor: PASS (50/50)
+Total Score: 100/100

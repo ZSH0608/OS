@@ -32,6 +32,10 @@ int cons_getc(void) {
     local_intr_save(intr_flag);
     {
         c = sbi_console_getchar();
+        // SBI returns -1 on no input. getchar() polls for a non-zero byte.
+        if (c < 0) {
+            c = 0;
+        }
     }
     local_intr_restore(intr_flag);
     return c;
