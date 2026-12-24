@@ -34,16 +34,21 @@ sched_class_pick_next(void)
     return sched_class->pick_next(rq);
 }
 
+/*
+时钟中断到来后，判断当前进程该怎么处理，再决定是否调用当前调度类的 proc_tick。
+*/
 void sched_class_proc_tick(struct proc_struct *proc)
 {
-    if (proc != idleproc)
+    if (proc != idleproc) //proc：要处理节拍的进程。时钟中断传来的就是 current。空闲进程。没有其他可运行进程时，CPU 运行它。
     {
-        sched_class->proc_tick(rq, proc);
-    }
-    else
+        sched_class->proc_tick(rq, proc);//当前正在使用的调度类指针。它可以指向 RR 的 default_sched_class，也可以指向 Stride 的 stride_sched_class。
+        //当前调度类的节拍处理函数。RR 对应 RR_proc_tick，Stride 对应 stride_proc_tick。
+    }//如果当前进程不是空闲进程，就把运行队列和该进程交给当前算法的 proc_tick。
+    else//如果当前进程是空闲进程，就不走普通时间片逻辑，而是直接执行：
     {
         proc->need_resched = 1;
     }
+    //空闲进程每个时钟节拍都被标记为需要重新调度，这样一旦有别的进程变为可运行，cpu_idle 就能调用 schedule 把 CPU 交出去。
 }
 
 static struct run_queue __rq;

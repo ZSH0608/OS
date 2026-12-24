@@ -4,7 +4,7 @@
 #include <assert.h>
 #include <default_sched.h>
 
-//lab6 challenge1 SJF YOUR CODE
+//lab6 challenge1 SJF 2411514
 /* ==================== 开始改代码 ==================== */
 /*
  * SJF（最短作业优先，Shortest Job First）非抢占调度模块

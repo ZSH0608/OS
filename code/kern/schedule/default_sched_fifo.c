@@ -4,7 +4,7 @@
 #include <assert.h>
 #include <default_sched.h>
 
-//lab6 challenge1 FIFO YOUR CODE
+//lab6 challenge1 FIFO 2411514
 /* ==================== 开始改代码 ==================== */
 /*
  * FIFO（先来先服务，FCFS）非抢占调度模块

@@ -16,7 +16,7 @@ struct run_queue;
 // the scheduling policies.
 struct sched_class
 {
-    // the name of sched_class
+    // 调度类的名字字符串。sched_init 初始化完成后打印它。RR 的名字是 "RR_scheduler"，Stride 的名字是 "stride_scheduler"。它不参与选择进程。
     const char *name;
     // Init the run queue
     void (*init)(struct run_queue *rq);

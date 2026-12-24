@@ -82,11 +82,11 @@ void kernel_thread_entry(void);
 void forkrets(struct trapframe *tf);
 void switch_to(struct context *from, struct context *to);
 
-//lab6 function1-1 YOUR CODE update alloc_proc
+//lab6 function1-1 2413157 update alloc_proc
 // 迁入 lab4/lab5 的 alloc_proc，并初始化 lab6 调度字段
 /* ==================== 开始改代码 ==================== */
 /*
- * alloc_proc - 分配一个 proc_struct 并把所有字段置为安全初值
+ * alloc_proc - 分配一个 proc_struct(也就是PCB) 并把所有字段置为安全初值
  * lab4 字段：状态为 PROC_UNINIT、pid=-1（尚未分配）、上下文清零、
  *   pgdir 指向内核页表物理地址 boot_pgdir_pa（内核线程共用内核页表）等；
  * lab5 新增字段：exit_code=0、wait_state=0（未在等待），
@@ -108,14 +108,14 @@ alloc_proc(void)
         proc->parent = NULL;                                 // 父进程稍后设置
         proc->mm = NULL;                                     // 内核线程没有用户地址空间
         memset(&(proc->context), 0, sizeof(struct context)); // 切换上下文清零
-        proc->tf = NULL;                                     // 中断帧由 copy_thread 设置
+        proc->tf = NULL;                                     // 中断帧（也就是该进程陷入内核时保存的寄存器现场），由 copy_thread 设置
         proc->pgdir = boot_pgdir_pa;                         // 默认使用内核页表（物理地址）
         proc->flags = 0;                                     // 进程标志
         memset(proc->name, 0, PROC_NAME_LEN + 1);            // 进程名清零
 
         // lab5 新增：退出码、等待状态、进程家族关系
-        proc->exit_code = 0;
-        proc->wait_state = 0;
+        proc->exit_code = 0; //进程退出时交给父进程的退出码。新建时为 0。
+        proc->wait_state = 0; //该进程当前在等待什么。0 表示没有在等待。例如等待子进程时，会设置 WT_CHILD。
         proc->cptr = proc->yptr = proc->optr = NULL;
 
         // lab6 调度字段：刚创建的进程不在任何运行队列中
@@ -126,7 +126,7 @@ alloc_proc(void)
         proc->lab6_stride = 0;                  // 当前 stride
         proc->lab6_priority = 0;                // 0 表示用户还没设置优先级
     }
-    return proc;
+    return proc; //成功时返回新控制块的地址。失败时 proc 本身就是 NULL，同样返回 NULL。
 }
 
 /*

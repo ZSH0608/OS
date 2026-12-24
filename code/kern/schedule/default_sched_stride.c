@@ -5,7 +5,7 @@
 #include <default_sched.h>
 #include <stdio.h>
 
-//lab6 function3 YOUR CODE
+//lab6 function3 2412888
 /* ==================== 开始改代码 ==================== */
 /*
  * Stride Scheduling 调度模块（斜堆优先队列实现）
@@ -110,7 +110,8 @@ stride_pick_next(struct run_queue *rq)
 }
 
 /*
- * stride_proc_tick - 与 RR 相同的时间片消耗语义
+ * stride_proc_tick - 与 RR （RR_proc_tick）相同的时间片消耗语义
+RR 和 Stride 的节拍处理代码
  */
 static void
 stride_proc_tick(struct run_queue *rq, struct proc_struct *proc)
