@@ -1342,7 +1342,7 @@ struct sched_class default_sched_class = {
 - `-check output: OK`：启动阶段的内存管理和时钟初始化输出齐全。
 - `Total Score: 60/60`：总分 60，全部通过。
 
-![QEMU 运行截图](./images/RR：make%20qemu.jpg)
+![QEMU 运行截图](./images/RR：make%20qemu.png)
 
 可以观察到这些调度现象：
 
